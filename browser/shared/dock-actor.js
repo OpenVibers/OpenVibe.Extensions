@@ -260,7 +260,10 @@
                 const url = String(o.networkBase || 'https://openvibe.network').replace(/\/+$/, '') + '/api/v1/history/agents/recent?limit=10';
                 const response = await fetch(url, { headers: { accept: 'application/json', authorization: `Bearer ${t}` }, credentials: 'omit' });
                 const result = await response.json().catch(() => ({}));
-                if (response.status === 403) one('Your agent history setting is off. Turn it on in My settings to allow this read.');
+                // Network refuses with 403 { error: 'paused' } while the person's history is paused and
+                // { error: 'not_allowed' } while the agent setting is off; a pause is not a setting to turn on.
+                if (response.status === 403 && result && result.error === 'paused') one('Your history is paused. Turn it back on in My settings to allow this read.');
+                else if (response.status === 403) one('Your agent history setting is off. Turn it on in My settings to allow this read.');
                 else if (!response.ok) one('Recent history is unavailable.');
                 else {
                     const items = (result.items || []).slice(0, 10);
