@@ -6,14 +6,27 @@
     // Self-contained: Chrome serializes this function into the isolated world of frame 0.
     function fill(login, submit, clicked) {
         if (clicked !== true || window !== window.top || location.origin !== login.site) return { ok: false };
+        // A box the person can see right now: shown, not faint, at least 8 px, inside the viewport, and the topmost
+        // element at one of three points across its middle (a label for this box may lie over it). This refuses boxes
+        // placed off screen, scrolled out of view, covered by another element, clipped by overflow/clip/clip-path,
+        // or shrunk to a few pixels.
         function visible(input) {
+            let opacity = 1;
             for (let ancestor = input; ancestor; ancestor = ancestor.parentElement) {
                 const style = getComputedStyle(ancestor);
-                if (style.display === 'none' || style.visibility !== 'visible' || Number(style.opacity) === 0) return false;
+                opacity *= Number(style.opacity);
+                if (style.display === 'none' || style.visibility !== 'visible' || !(opacity >= 0.1)) return false;
             }
-            const style = getComputedStyle(input);
-            return !input.disabled && !input.readOnly && input.type !== 'hidden' && style.display !== 'none' && style.visibility === 'visible'
-                && Number(style.opacity) !== 0 && Array.from(input.getClientRects()).some((rect) => rect.width > 0 && rect.height > 0) && !input.closest('[inert]');
+            if (input.disabled || input.readOnly || input.type === 'hidden' || input.closest('[inert]')) return false;
+            const box = input.getBoundingClientRect();
+            if (!(box.width >= 8 && box.height >= 8)) return false;
+            const width = document.documentElement.clientWidth || window.innerWidth, height = document.documentElement.clientHeight || window.innerHeight;
+            return [0.2, 0.5, 0.8].some((at) => {
+                const x = box.left + box.width * at, y = box.top + box.height / 2;
+                if (x < 0 || y < 0 || x >= width || y >= height) return false;
+                const hit = document.elementFromPoint(x, y);
+                return hit === input || (!!hit && !!hit.closest('label') && hit.closest('label').control === input);
+            });
         }
         const passwords = Array.from(document.querySelectorAll('input[type="password"]')).filter(visible);
         if (passwords.length !== 1) return { ok: false }; // Ambiguous signup / change-password forms need the person.
