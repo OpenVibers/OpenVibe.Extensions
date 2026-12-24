@@ -133,7 +133,7 @@ function page({ site = 'https://example.test', frame = false, clicked = true, su
     // The real layout rules (off screen, covered, clipped, faint, tiny, frames) are checked in Chrome by locker-fill-browser.test.js.
     const at = (x, y) => [username, password].find((el) => { const b = el.getBoundingClientRect(); return x >= b.left && x < b.left + b.width && y >= b.top && y < b.top + b.height; }) || null;
     const style = (el, pseudo) => (pseudo ? { content: 'none' } : { display: 'block', visibility: 'visible', opacity: el.transparent ? '0' : '1', pointerEvents: 'auto', filter: 'none', maskImage: 'none', boxShadow: 'none', outlineStyle: 'none', textShadow: 'none' });
-    const ctx = { window: win, location: { origin: site }, document: { querySelectorAll: (q) => (q === '*' ? [username, password] : [password]), documentElement: { clientWidth: 1280, clientHeight: 800 }, elementsFromPoint: (x, y) => (at(x, y) ? [at(x, y)] : []) }, HTMLInputElement: Input, HTMLFormElement: Form, Event: class {}, getComputedStyle: style };
+    const ctx = { window: win, location: { origin: site }, document: { querySelectorAll: (q) => (q === 'input[type="password"]' ? [password] : [username, password]), documentElement: { clientWidth: 1280, clientHeight: 800 }, elementsFromPoint: (x, y) => (at(x, y) ? [at(x, y)] : []) }, HTMLInputElement: Input, HTMLFormElement: Form, Event: class {}, getComputedStyle: style };
     const result = vm.runInNewContext('(' + fill.toString() + ')(login, submit, clicked)', { ...ctx, login: { site: 'https://example.test', username: 'alice', password: 'fixture password' }, submit, clicked });
     return { result, calls };
 }
