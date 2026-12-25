@@ -135,6 +135,9 @@
                         break;
                     }
                     if (!page || !Array.isArray(page.coupons)) { out.complete = false; break; }   // an answer with no list is not the end
+                    // Not the page we asked for (a release that ignores ?offset= answers the first page again, with no
+                    // next): that is not the end of the list either.
+                    if (page.offset !== step.offset) { out.complete = false; break; }
                     pages += 1;
                     offset = step.offset;
                     add(page.coupons);

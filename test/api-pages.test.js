@@ -96,7 +96,7 @@ const client = (stub, extra = {}) => {
     });
 
     await check('a next that never ends stops at maxPages and says the list is short', async () => {
-        const stub = await pagingStub([], { hook: (u, a, n) => ({ status: 200, body: { merchant: MERCHANT, coupons: [{ ...COUPON, id: idOf(n) }], total: 99999, next: `${PATH}?offset=${n * 200}&limit=200` } }) });
+        const stub = await pagingStub([], { hook: (u, a, n) => ({ status: 200, body: { merchant: MERCHANT, coupons: [{ ...COUPON, id: idOf(n) }], total: 99999, offset: Number(u.searchParams.get('offset') || 0), next: `${PATH}?offset=${n * 200}&limit=200` } }) });
         const out = await client(stub, { maxPages: 4 }).api.coupons(MERCHANT.id);
         assert.deepStrictEqual([stub.requests.length, out.coupons.length, out.complete], [4, 4, false]);
         await stub.close();
@@ -132,13 +132,23 @@ const client = (stub, extra = {}) => {
             const offset = Number(u.searchParams.get('offset') || 0);
             const list = offset ? later : all;
             const rows = list.slice(offset, offset + 200);
-            return { status: 200, body: { merchant: MERCHANT, coupons: rows, total: list.length, next: offset + rows.length < list.length ? `${PATH}?offset=${offset + 200}&limit=200` : null } };
+            return { status: 200, body: { merchant: MERCHANT, coupons: rows, total: list.length, offset, next: offset + rows.length < list.length ? `${PATH}?offset=${offset + 200}&limit=200` : null } };
         } });
         const out = await client(stub).api.coupons(MERCHANT.id);
         const ids = out.coupons.map((c) => c.id);
         assert.strictEqual(new Set(ids).size, ids.length);
         assert.deepStrictEqual(ids, all.map((c) => c.id), 'the code at the shifted edge once, every earlier code still there');
         assert.deepStrictEqual([out.total, out.complete], [401, true]);
+        await stub.close();
+    });
+
+    await check('the previous release answers a later page (it ignores ?offset=, gives the first page again): the list says it is short', async () => {
+        const all = codes(450);
+        const stub = await pagingStub(all, { hook: (u) => (u.searchParams.get('offset')
+            ? { status: 200, body: { merchant: MERCHANT, coupons: all.slice(0, 200), left_out: 0 } } : null) });
+        const out = await client(stub).api.coupons(MERCHANT.id);
+        assert.deepStrictEqual(out.coupons.map((c) => c.id), all.slice(0, 200).map((c) => c.id));
+        assert.deepStrictEqual([out.total, out.complete, stub.requests.length], [450, false, 2]);
         await stub.close();
     });
 

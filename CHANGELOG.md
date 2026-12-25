@@ -11,7 +11,9 @@ history.
   takes only the offset and limit from `next` and asks its own origin for this shop's path, so a bad
   link cannot send the token elsewhere or loop. When a later page is busy, down or too slow it keeps
   the codes it has and says `complete: false`; signed out, refused or a shop that is gone fail as the
-  first page would. A Coupons server that does not page yet gets the same single request as before.
+  first page would. A Coupons server that does not page yet gets the same single request as before. A later
+  page that is not the one asked for (its `offset` differs, as from a release that ignores `?offset=`)
+  also says `complete: false`.
 
 ## 0.9.2 — 2026-11-11
 
