@@ -3,7 +3,8 @@
  *
  *   const api = createApiClient({ origin, fetch, getToken });
  *   await api.resolve('shop.example.com')      GET  /api/v1/merchants/resolve?host=…   → merchant | null
- *   await api.coupons('mer_…')                 GET  /api/v1/merchants/:id/coupons      → { merchant, coupons }
+ *   await api.coupons('mer_…')                 GET  /api/v1/merchants/:id/coupons      → { merchant, coupons, left_out, total, complete }
+ *                                              (follows `next` page by page, up to maxPages; see nextStep below)
  *   await api.report('cpn_…', 'worked')        POST /api/v1/coupons/:id/report         (needs a token)
  *   await api.check(token)                     is this install token accepted? (a lookup with it)
  *
@@ -33,6 +34,23 @@
         }
     }
 
+    /**
+     * The page a `next` link asks for, as { offset, limit }, or null when it is not one we follow. Only the offset and
+     * limit are taken from it: the request goes to our own origin and this shop's path, never to the link itself, and
+     * the offset must move forward, so a bad link cannot send the token elsewhere or loop.
+     */
+    function nextStep(next, path, offset) {
+        let u;
+        try { u = new URL(String(next), 'https://openvibe.coupons'); } catch (e) { return null; }
+        if (u.pathname !== path) return null;
+        const o = u.searchParams.get('offset');
+        const l = u.searchParams.get('limit');
+        if (!/^\d{1,9}$/.test(o || '') || !/^\d{1,3}$/.test(l || '')) return null;
+        const step = { offset: Number(o), limit: Number(l) };
+        if (step.offset <= offset || step.limit < 1 || step.limit > 200) return null;
+        return step;
+    }
+
     function createApiClient(opts) {
         const origin = String(opts.origin || '').replace(/\/+$/, '');
         if (!/^https:\/\/[a-z0-9.-]+$/.test(origin) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
@@ -41,6 +59,7 @@
         const doFetch = opts.fetch;
         const getToken = opts.getToken || (async function () { return null; });
         const timeoutMs = opts.timeoutMs || 8000;
+        const maxPages = opts.maxPages || 10;
 
         async function request(method, path, { body = null, token } = {}) {
             const headers = { Accept: 'application/json' };
@@ -87,7 +106,48 @@
             },
             async coupons(merchantId) {
                 if (!MERCHANT_RE.test(String(merchantId || ''))) throw new TypeError('a merchant id is required');
-                return request('GET', '/api/v1/merchants/' + merchantId + '/coupons');
+                const path = '/api/v1/merchants/' + merchantId + '/coupons';
+                const first = await request('GET', path);
+                const seen = new Set();
+                const coupons = [];
+                const add = function (list) {
+                    for (const c of Array.isArray(list) ? list : []) {
+                        if (!c || seen.has(c.id)) continue;   // a code added while we paged shifts the next page by one
+                        seen.add(c.id);
+                        coupons.push(c);
+                    }
+                };
+                add(first && first.coupons);
+                const out = Object.assign({}, first, { coupons: coupons, complete: true });
+                let next = first && first.next;
+                let offset = 0;
+                let pages = 1;
+                while (next) {
+                    const step = nextStep(next, path, offset);
+                    if (!step || pages >= maxPages) { out.complete = false; break; }
+                    let page;
+                    try {
+                        page = await request('GET', path + '?offset=' + step.offset + '&limit=' + step.limit);
+                    } catch (err) {
+                        // Signed out, refused or the shop gone while we paged: the same answer as on the first page.
+                        if (err.status === 401 || err.status === 403 || err.status === 404) throw err;
+                        out.complete = false;   // busy or unreachable: keep the codes we have, and say the list is short
+                        break;
+                    }
+                    if (!page || !Array.isArray(page.coupons)) { out.complete = false; break; }   // an answer with no list is not the end
+                    // Not the page we asked for (a release that ignores ?offset= answers the first page again, with no
+                    // next): that is not the end of the list either.
+                    if (page.offset !== step.offset) { out.complete = false; break; }
+                    pages += 1;
+                    offset = step.offset;
+                    add(page.coupons);
+                    if (page.merchant) out.merchant = page.merchant;
+                    if (typeof page.left_out === 'number') out.left_out = page.left_out;
+                    if (typeof page.total === 'number') out.total = page.total;
+                    next = page.next;
+                }
+                delete out.next; delete out.offset; delete out.limit;
+                return out;
             },
             async report(couponId, outcome, reason) {
                 if (!COUPON_RE.test(String(couponId || ''))) throw new TypeError('a code id is required');

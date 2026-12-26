@@ -4,6 +4,17 @@ The OpenVibe Companion's releases. Each one is a `browser/manifest.json` version
 release](https://github.com/OpenVibers/OpenVibe.Extensions/releases); older entries are in the git
 history.
 
+## Unreleased
+
+- **A shop's codes past the first 200 reach the popup.** `lib/api.js` `coupons()` follows the Coupons
+  API's `next` page by page (at most 10 pages, 2,000 codes) and returns one list, each code once. It
+  takes only the offset and limit from `next` and asks its own origin for this shop's path, so a bad
+  link cannot send the token elsewhere or loop. When a later page is busy, down or too slow it keeps
+  the codes it has and says `complete: false`; signed out, refused or a shop that is gone fail as the
+  first page would. A Coupons server that does not page yet gets the same single request as before. A later
+  page that is not the one asked for (its `offset` differs, as from a release that ignores `?offset=`)
+  also says `complete: false`.
+
 ## 0.9.2 — 2026-11-11
 
 - **The side panel's Dock is OpenVibe.Shared 4.212.0** (was 4.124.0), copied from the release with the
