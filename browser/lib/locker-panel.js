@@ -20,7 +20,7 @@
         }
         async function request(action, fields = {}) {
             const r = await ask({ type: 'locker:' + action, ...context, ...fields });
-            if (!r?.ok) throw new Error(r?.message || 'Could not complete that action. Check that the page has one visible login form.');
+            if (!r?.ok) throw new Error(r?.message || 'Could not complete that action. Check that one login form shows on screen, with nothing over it.');
             return r;
         }
         function field(form, label, type, name) {

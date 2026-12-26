@@ -275,8 +275,15 @@ clear them. Worker suspension does not reset the deadline.
 Saved logins match the current origin exactly, including scheme, hostname and port.
 **Fill** writes visible username/password inputs in the active tab's top frame;
 **Fill and sign in** also submits. Neither runs on page load. Ambiguous forms with
-more than one password input are refused. The injected function checks the origin
-again immediately before writing each input. Copy password/code clears the clipboard
+more than one password input are refused. Only a box the person can see right now
+is typed into: on screen (scroll the form into view first), at least 8 px, not
+faint (opacity, an opacity filter, an SVG filter or a mask), not clipped, and not under
+anything drawn over it: another element (including one made unclickable, inert or in a
+shadow root), a shadow, an outline or a pseudo-element. A see-through layer such as a
+floating label's empty box is fine. A hidden or off-screen box gets nothing, and frames
+are never searched. The injected function checks the origin
+and these rules again immediately before writing each input
+(`test/locker-fill-browser.test.js` runs it in headless Chrome on such pages). Copy password/code clears the clipboard
 30 seconds after the latest copy, even when the popup closes; it does not read the
 clipboard and may clear something copied elsewhere during those 30 seconds.
 

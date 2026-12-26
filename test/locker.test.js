@@ -124,10 +124,16 @@ function page({ site = 'https://example.test', frame = false, clicked = true, su
     const calls = []; const form = { querySelectorAll: () => [username, password] };
     class Input { set value(v) { calls.push(v); } }
     class Form { requestSubmit() { calls.push('submit'); } }
-    const input = (type, name) => Object.assign(new Input(), { type, name, id: name, autocomplete: name, form, parentElement: transparentParent ? { transparent: true } : null, isConnected: true, getClientRects: () => hidden ? [] : [{ width: 160, height: 40 }], closest: () => null, dispatchEvent: () => { if (navigate) ctx.location.origin = 'https://evil.test'; } });
-    const username = input('text', 'username'), password = input('password', 'password');
+    const input = (type, name, top) => {
+        const el = Object.assign(new Input(), { type, name, id: name, autocomplete: name, form, parentElement: transparentParent ? { transparent: true } : null, isConnected: true, getBoundingClientRect: () => (hidden ? { left: 0, top, width: 0, height: 0 } : { left: 10, top, width: 160, height: 40 }), closest: () => null, dispatchEvent: () => { if (navigate) ctx.location.origin = 'https://evil.test'; } });
+        return Object.assign(el, { namespaceURI: 'http://www.w3.org/1999/xhtml', localName: 'input', childNodes: [], style: {}, hasAttribute: () => false, getAttribute: () => null, contains: (other) => other === el });
+    };
+    const username = input('text', 'username', 10), password = input('password', 'password', 60);
     const win = {}; win.top = frame ? {} : win;
-    const ctx = { window: win, location: { origin: site }, document: { querySelectorAll: () => [password] }, HTMLInputElement: Input, HTMLFormElement: Form, Event: class {}, getComputedStyle: (el) => ({ display: 'block', visibility: 'visible', opacity: el.transparent ? '0' : '1' }) };
+    // The real layout rules (off screen, covered, clipped, faint, tiny, frames) are checked in Chrome by locker-fill-browser.test.js.
+    const at = (x, y) => [username, password].find((el) => { const b = el.getBoundingClientRect(); return x >= b.left && x < b.left + b.width && y >= b.top && y < b.top + b.height; }) || null;
+    const style = (el, pseudo) => (pseudo ? { content: 'none' } : { display: 'block', visibility: 'visible', opacity: el.transparent ? '0' : '1', pointerEvents: 'auto', filter: 'none', maskImage: 'none', boxShadow: 'none', outlineStyle: 'none', textShadow: 'none' });
+    const ctx = { window: win, location: { origin: site }, document: { querySelectorAll: (q) => (q === 'input[type="password"]' ? [password] : [username, password]), documentElement: { clientWidth: 1280, clientHeight: 800 }, elementsFromPoint: (x, y) => (at(x, y) ? [at(x, y)] : []) }, HTMLInputElement: Input, HTMLFormElement: Form, Event: class {}, getComputedStyle: style };
     const result = vm.runInNewContext('(' + fill.toString() + ')(login, submit, clicked)', { ...ctx, login: { site: 'https://example.test', username: 'alice', password: 'fixture password' }, submit, clicked });
     return { result, calls };
 }

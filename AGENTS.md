@@ -79,7 +79,8 @@ build step for the shipped code: the zip is exactly `browser/`.
 - Locker: the popup unlocks with the passphrase/recovery kit (a passkey belongs to openvibe.locker, so it offers
   **Open Locker**); keys live only in `storage.session`/background memory, never local/sync; lock now, account
   change, browser restart and 15 idle minutes clear them. Logins match the exact origin (scheme/host/port); fill
-  requires a click, refuses ambiguous forms, re-checks the origin before writing, and never runs on page load.
+  requires a click, refuses ambiguous forms, types only into boxes on screen that nothing covers or clips (never a frame),
+  re-checks the origin and that before writing, and never runs on page load.
   Copy clears the clipboard 30 s after the latest copy (does not read it).
 - Mail masks: only OpenVibe.Mail's `/api/v1/masks` with the person's bearer and the `mail.mask.manage` scope; a mask is
   never offered on an `openvibe.*` site and none is created until the person presses the button; a site with a mask
