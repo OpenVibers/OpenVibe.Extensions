@@ -26,6 +26,12 @@ Esc puts the tool down. Each mark has a number, its own words, and stays on its 
 
 ![What is marked](picture.webp)
 
+**Motion.** Open Motion to slow CSS and Web Animations to half, quarter or tenth speed; Stop and step forward or back by 16.7 ms.
+Pick one moving element and press *Strip of mark N* for eight time-labelled frames; private parts remain covered in every frame, and the prompt records animation timing.
+Restore (or close the fold or Workbench) to release the page; video, audio and script-drawn canvas motion are not controlled.
+
+![Eight frames of a synthetic moving box, with a private swatch covered](motion.webp)
+
 **Find problems.** Beside Pictures, press *Find problems* to see text that is cut off, elements that make the page too wide,
 and small touch targets; it reads the layout without taking a picture or changing the page.
 Press a finding to see its place, then *Mark it* or *Mark all* to put the measurements into the note.

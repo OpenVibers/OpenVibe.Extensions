@@ -17,6 +17,7 @@ const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 const { build } = require('./pack');
+const motionFixture = require('./workbench-motion-fixture');
 const { PAGE: PROBLEMS } = require('./workbench-problems-fixture');
 
 const CHROME = process.env.CHROME || ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find((p) => fs.existsSync(p));
@@ -103,6 +104,8 @@ async function main() {
     if (!CHROME) return { skipped: 'no Chrome or Chromium installed (set CHROME)' };
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ov-workbench-')), shots = process.env.OV_SHOTS;
     const server = http.createServer((req, res) => {
+        if (req.url === '/motion.css') { res.writeHead(200, { 'Content-Type': 'text/css' }); return res.end(motionFixture.CSS); }
+        if (req.url === '/motion') { res.writeHead(200, { 'Content-Type': 'text/html', 'Content-Security-Policy': "default-src 'self'; script-src 'unsafe-inline'" }); return res.end(motionFixture.PAGE); }
         if (req.url.startsWith('/css/video.css')) { res.writeHead(200, { 'Content-Type': 'text/css' }); return res.end(CSS); }
         // The layout examples are styled in the page itself: without style-src their CSS is refused and nothing is laid out as meant.
         res.writeHead(200, { 'Content-Type': 'text/html', 'Content-Security-Policy': `default-src 'self'; script-src 'unsafe-inline'; frame-src *${req.url === '/problems' ? "; style-src 'unsafe-inline'" : ''}` });
@@ -368,6 +371,21 @@ async function main() {
         await browser.send('Target.closeTarget', { targetId: problemPanelId });
         await browser.send('Target.closeTarget', { targetId: probId });
 
+        // The motion page is about this device only: signed out again, and its panel too asks only the stand-in.
+        await run(sw, `chrome.storage.session.remove('dockAccess').then(() => true)`);
+        const url = `http://127.0.0.1:${port}/motion`;
+        const motionPage = await attach((await browser.send('Target.createTarget', { url })).targetId);
+        await until('the motion fixture', () => run(motionPage, 'typeof motionStatus === "function"'));
+        const motionTab = await run(sw, `chrome.tabs.query({ url: ${JSON.stringify(url)} }).then(t => t[0].id)`);
+        const motionPanelId = (await browser.send('Target.createTarget', { url: `chrome-extension://${ext}/workbench/panel/panel.html?tab=${motionTab}&own=1`, newWindow: true, width: 420, height: 860 })).targetId;
+        const motionPanel = await attach(motionPanelId); await stand(motionPanel);
+        await run(sw, `chrome.tabs.update(${motionTab}, { active: true })`);
+        seen.motion = await motionFixture.exercise({
+            page: expr => run(motionPage, expr), panel: expr => run(motionPanel, expr),
+            press: async ([x, y]) => { for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await motionPage.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 }); },
+            closePanel: () => browser.send('Target.closeTarget', { targetId: motionPanelId }),
+            writePicture: process.env.OV_MOTION_SHOT ? data => fs.writeFileSync(process.env.OV_MOTION_SHOT, Buffer.from(data.split(',')[1], 'base64')) : undefined
+        });
         return { failures, seen };
     } finally {
         open.forEach((c) => { try { c.close(); } catch { /* closed */ } });
@@ -485,7 +503,7 @@ if (require.main === module) {
         if (r.skipped) { console.log(`workbench in Chrome: skipped (${r.skipped})`); return; }
         if (process.env.OV_PROMPT) console.log(r.seen.prompt);
         if (r.failures.length) { console.error(r.failures.join('\n')); process.exit(1); }
-        console.log(process.argv.includes('--problems-only') ? 'workbench problems: mounted layout and panel checks passed' : `workbench in Chrome: three marks, three pictures (${r.seen.covers.length} things covered) and the prompt; the page saw and heard nothing`);
+        console.log(process.argv.includes('--problems-only') ? 'workbench problems: mounted layout and panel checks passed' : `workbench in Chrome: three marks, three pictures (${r.seen.covers.length} things covered) and the prompt; the page saw and heard nothing${r.seen.motion ? `; ${r.seen.motion.frames} motion frames, redacted and restored` : ''}`);
         process.exit(0);
     }).catch((e) => { console.error(e); process.exit(1); });
 }

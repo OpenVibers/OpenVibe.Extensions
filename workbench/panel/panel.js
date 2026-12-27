@@ -8,7 +8,7 @@
     const { create, KINDS } = self.OVWbNote, icon = self.OVWbIcon, keep = self.OVWbKeep.open();
     const query = new URLSearchParams(location.search), tabId = Number(query.get('tab')), own = query.get('own') === '1';
     const $ = (id) => document.getElementById(id);
-    const FILES = ['/workbench/lib/scrub.js', '/workbench/page/describe.js', '/workbench/page/problems.js', '/workbench/page/overlay.js'];   // from the root: Firefox reads a plain path from this page's folder
+    const FILES = ['/workbench/lib/scrub.js', '/workbench/page/describe.js', '/workbench/page/motion.js', '/workbench/page/problems.js', '/workbench/page/overlay.js'];   // from the root: Firefox reads a plain path from this page's folder
     const TOOLS = [['element', 'target', 'Pick', 'Press what you mean. Arrow up takes what is round it, Enter marks without a press.'], ['box', 'box', 'Box', 'Drag a box round it.'], ['arrow', 'arrow', 'Arrow', 'Drag from where you like to what you mean.'], ['draw', 'draw', 'Draw', 'Draw a line by hand.'], ['pin', 'pin', 'Pin', 'Press the exact point.'], ['words', 'text', 'Words', 'Press where the words go, then type them here.']];
 
     /** h('button', { class, onclick, … }, child, …): elements, never markup. */
@@ -38,6 +38,7 @@
         });
     }
     const shoot = self.OVWbShoot.create({ ext, ask });
+    const motion = self.OVWbMotionPanel.create({ h, ask, draw, say, picture });
 
     async function connect() {
         const put = await ext.scripting.executeScript({ target: { tabId }, files: FILES });
@@ -45,7 +46,7 @@
         const p = ext.tabs.connect(tabId, { name: 'ov-workbench', frameId: 0 });
         port = p;
         p.onMessage.addListener((m) => { if (m.re) { const w = waiting.get(m.re); waiting.delete(m.re); if (w) w(m); } else heard(m); });
-        p.onDisconnect.addListener(() => { void ext.runtime.lastError; if (port !== p) return; port = null; tool = null; lost(); });
+        p.onDisconnect.addListener(() => { void ext.runtime.lastError; if (port !== p) return; port = null; tool = null; motion.forget(); lost(); });
         const r = await ask('hello');
         page = r.page; covers = r.covers; trouble = null;
     }
@@ -68,7 +69,7 @@
         } else if (m.ev === 'tool') { tool = m.tool; draw(); }
         else if (m.ev === 'gone') { draft.change(m.id, { gone: m.gone }); changed(); draw(); }
         else if (m.ev === 'shotbox') { tool = null; picture('box', m.rect); }
-        else if (m.ev === 'page') { page = m.page; if (m.moved && draft.empty()) draft.note.page = page; head(); draw(); }
+        else if (m.ev === 'page') { if (m.moved) motion.reset(true); page = m.page; if (m.moved && draft.empty()) draft.note.page = page; head(); draw(); }
     }
     const sync = () => { if (port) ask('set', { hot, marks: draft.note.marks.map((x) => ({ id: x.id, n: x.n, words: x.kind === 'words' ? x.words : '' })) }).catch(() => {}); };
     async function use(t) { tool = tool === t ? null : t; draw(); try { await ask('tool', { tool }); } catch (e) { say(e.message); } }
@@ -81,6 +82,7 @@
 
     /** The unfinished note of this very page, if there is one, with its marks put back; otherwise a new one. */
     async function start(fresh) {
+        if (fresh) motion.reset(true);
         const old = fresh ? null : (await keep.list().catch(() => [])).find((n) => same(n.page, page) && Date.now() - Date.parse(n.touched) < 86400000 && !n.copied);
         draft = create(page, old || undefined);
         if (old && old.marks.length) {
@@ -92,6 +94,7 @@
     async function openNote(id) {
         const n = await keep.get(id); if (!n) return;
         await save();
+        motion.reset(true);
         view = 'note'; shared.leave(); draft = create(n.page, n);
         if (tool && !same(n.page, page)) putDown();
         if (port && same(n.page, page)) await ask('restore', { marks: n.marks.map((m) => ({ id: m.id, kind: m.kind, n: m.n, words: m.kind === 'words' ? m.words : '', selector: m.on && m.on.selector, geo: m.geo })) }).catch(() => {});
@@ -100,20 +103,23 @@
 
     async function picture(want, rect) {
         if (busy) return;
-        const note = draft.note, moved = () => draft.note !== note || !onThisPage();
-        busy = want; draw(); say('Taking the picture…', true);
+        const note = draft.note, originalPort = port, generation = motion.generation, marked = want === 'strip' ? note.marks.find(m => m.id === rect && m.kind === 'element' && !m.gone) : null;
+        if (!onThisPage() || (want === 'strip' && !marked)) return;
+        const moved = () => draft.note !== note || !onThisPage() || (marked && (port !== originalPort || motion.generation !== generation || !note.marks.includes(marked)));
+        busy = want; draw(); say(want === 'strip' ? 'Taking the strip…' : 'Taking the picture…', true);
         try {
-            const p = await shoot.take(tabId, want, rect), id = `pic_${crypto.randomUUID()}`;
-            covers = p.covers;
+            const p = await (marked ? shoot.strip(tabId, marked.id, () => !moved()) : shoot.take(tabId, want, rect)), id = `pic_${crypto.randomUUID()}`;
+            if (!marked) covers = p.covers;
             if (moved()) throw new Error('Another note was opened while the picture was taken, so it was not kept.');
             await keep.addPicture(id, p.blob);
             if (moved()) { await keep.removePicture(id).catch(() => {}); throw new Error('Another note was opened while the picture was taken, so it was not kept.'); }
-            const what = { page: 'The whole page', box: 'A part of the page', marks: 'What is marked' }[want];
+            const what = marked ? `Strip of mark ${marked.n}` : { page: 'The whole page', box: 'A part of the page', marks: 'What is marked' }[want];
+            if (marked) draft.change(marked.id, { on: { ...marked.on, motion: p.facts } });
             draft.note.pictures.push({ id, name: what, width: p.width, height: p.height });
             changed();
-            const hid = covers.filter((c) => c.covered).length;
+            const hid = p.covers.filter((c) => c.covered).length;
             say(`${p.cut ? 'The page goes on: the picture shows its first part. ' : ''}${hid ? `${plural(hid, 'thing')} covered.` : 'Nothing had to be covered.'}`);
-        } catch (e) { say(e.message); }
+        } catch (e) { if (marked) motion.reset(); say(e.message); }
         busy = false; draw();
     }
 
@@ -164,6 +170,7 @@
         if (n.marks.length) out.push(h('ol', { class: 'wb-list', 'aria-label': 'Marks' }, n.marks.map(markRow)));
         out.push(field('want', site.ours ? 'What should it be instead?' : 'What should we do with it?', '(optional)', site.ours ? 'want' : 'use', site.ours ? 'Off the timeline, small, in the corner' : 'Leave empty for a reference only'));
 
+        out.push(motion.render(here, n.marks, busy));
         const shot = (want, ic, name, off) => h('button', { type: 'button', class: 'wb-btn', disabled: !!busy || !here || off, onclick: () => (want === 'box' ? use('shot') : picture(want)) }, icon(ic, 16), name);
         out.push(h('section', { class: 'wb-field' }, h('h2', { class: 'wb-title' }, 'Pictures'),
             h('div', { class: 'wb-shots' }, shot('page', 'window', 'Page'), shot('box', 'scissors', 'A part'), shot('marks', 'camera', 'The marks', !n.marks.length)),
@@ -230,10 +237,10 @@
 
     // ── Open and close ──────────────────────────────────────────────────────────────────────────────────────────────
     $('all').append(icon('list', 18)); $('own').append(icon('window', 18)); $('own').hidden = own;
-    $('all').addEventListener('click', async () => { await save(); listed = await keep.list(); view = view === 'list' ? 'note' : 'list'; picked.clear(); draw(); });
+    $('all').addEventListener('click', async () => { await save(); motion.reset(true); listed = await keep.list(); view = view === 'list' ? 'note' : 'list'; picked.clear(); draw(); });
     $('own').addEventListener('click', async () => { await save(); await ext.windows.create({ type: 'popup', url: ext.runtime.getURL(`workbench/panel/panel.html?tab=${tabId}&own=1`), width: 430, height: 820 }); window.close(); });
-    addEventListener('pagehide', () => { save(); });
-    addEventListener('keydown', (e) => { if (e.key === 'Escape' && tool && !(e.target.tagName === 'TEXTAREA')) use(tool); });
+    addEventListener('pagehide', () => { motion.reset(true); save(); });
+    addEventListener('keydown', (e) => { if (e.key === 'Escape' && !(e.target.tagName === 'TEXTAREA')) { if (tool) use(tool); if (motion.active || busy === 'strip') { motion.reset(); draw(); } } });
     // The shortcut pressed again closes it; the background holds this port to know the panel is open.
     function hold() {
         const life = ext.runtime.connect({ name: `ov-workbench-panel:${tabId}` });
