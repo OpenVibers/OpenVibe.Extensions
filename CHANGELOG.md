@@ -6,6 +6,10 @@ history.
 
 ## Unreleased
 
+- **The Workbench's notes are shared by the staff.** Signed in, a note goes to OpenVibe.Codes by itself with its pictures; it is
+  kept on the device first and goes out later when Codes does not answer. The panel lists everybody's notes by site, person and
+  status, shows what somebody else marked, takes comments, and says when the same thing was marked already. The staff build signs
+  in with one scope more (`workbench`); Codes asks OpenVibe.Network on every call who is staff.
 - **The Workbench, for our staff** ([docs/workbench](docs/workbench/README.md), `workbench/`). On any page: pick an element,
   draw a box, an arrow or a line, set a pin or words; take a picture of the page, a part or the marks; write what is wrong;
   copy it all as one prompt that works in any agent. Each mark records what it is on, and on our sites the repository and the

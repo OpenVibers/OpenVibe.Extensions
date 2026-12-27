@@ -138,7 +138,8 @@ function auditDir(dir) {
 /**
  * The staff build (the Companion with workbench/): what it adds to the audited Companion, and nothing else. One shortcut,
  * its own part of the background, a button in the popup. No new permission and no new host: it is let onto a page by the
- * person's own press (activeTab), one tab at a time. Its code asks no network, runs no text and writes no markup.
+ * person's own press (activeTab), one tab at a time. Its code asks one address (the
+ * shared notes on OpenVibe.Codes, lib/cloud.js), runs no text and writes no markup.
  */
 function auditStaff(files) {
     const problems = [], m = JSON.parse(files.get('manifest.json'));
@@ -154,6 +155,9 @@ function auditStaff(files) {
         if (name.endsWith('.html')) problems.push(...auditPage(text, name));
         if (!name.endsWith('.js')) continue;
         const code = text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '');
+        // One file knows an address, and it is Codes'; one file hands it the browser's fetch.
+        for (const [url] of code.matchAll(/https?:\/\/[a-z0-9.-]+/gi)) if (!(name === 'workbench/lib/cloud.js' && url === 'https://openvibe.codes') && !(name === 'workbench/lib/prompt.js' && url === 'https://github.com') && url !== 'http://www.w3.org') problems.push(`${name} names ${url}`);
+        if (/\.fetch\b/.test(code) && name !== 'workbench/panel/shared.js') problems.push(`${name} asks the network`);
         for (const [re, what] of [
             [/\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon/, 'asks the network'],
             [/\beval\s*\(|new Function|innerHTML|outerHTML|insertAdjacentHTML|document\.write/, 'runs or writes text as code or markup'],

@@ -24,7 +24,6 @@
     const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + 's'}`;
 
     let port = null, waiting = new Map(), asked = 0, draft = null, page = null, tool = null, covers = [], view = 'note', picked = new Set(), full = true, busy = false, trouble = null, hot = null;
-    const urls = new Map();
 
     let quiet = 0;
     function say(text, stay) { clearTimeout(quiet); $('say').textContent = text || ''; if (text && !stay) quiet = setTimeout(() => { $('say').textContent = ''; }, 6000); }
@@ -64,7 +63,7 @@
             const mark = draft.add(m.mark.kind, m.mark.on, { id: m.mark.id, geo: m.mark.geo });
             if (!mark) { say(`A note holds ${self.OVWbNote.MAX_MARKS} marks. Start another one.`); sync(); return; }
             if (!draft.note.page) draft.note.page = page;
-            changed(); draw();
+            changed(); shared.look(draft.note); draw();
             const f = document.querySelector(`[data-mark="${CSS.escape(mark.id)}"] textarea`);
             if (f) { f.scrollIntoView({ block: 'nearest' }); if (mark.kind === 'words') { window.focus(); f.focus(); } }
         } else if (m.ev === 'tool') { tool = m.tool; draw(); }
@@ -77,7 +76,7 @@
 
     // ── The note ────────────────────────────────────────────────────────────────────────────────────────────────────
     let saving = 0;
-    function changed() { sync(); clearTimeout(saving); saving = setTimeout(save, 400); }
+    function changed() { sync(); if (shared && !draft.empty()) shared.changed(draft.note); clearTimeout(saving); saving = setTimeout(save, 400); }
     async function save() { clearTimeout(saving); if (draft && !draft.empty()) await keep.put(draft.note).catch(() => say('This note could not be kept on this device.')); }
     const same = (a, b) => a && b && a.url === b.url;
 
@@ -96,7 +95,7 @@
         const n = await keep.get(id); if (!n) return;
         await save();
         motion.reset(true);
-        view = 'note'; draft = create(n.page, n);
+        view = 'note'; shared.leave(); draft = create(n.page, n);
         if (tool && !same(n.page, page)) putDown();
         if (port && same(n.page, page)) await ask('restore', { marks: n.marks.map((m) => ({ id: m.id, kind: m.kind, n: m.n, words: m.kind === 'words' ? m.words : '', selector: m.on && m.on.selector, geo: m.geo })) }).catch(() => {});
         sync(); draw();
@@ -123,7 +122,6 @@
         } catch (e) { if (marked) motion.reset(); say(e.message); }
         busy = false; draw();
     }
-    async function urlOf(id) { if (!urls.has(id)) { const b = await keep.picture(id); if (b) urls.set(id, URL.createObjectURL(b)); } return urls.get(id); }
 
     async function copy(notes) {
         const text = self.OVWbPrompt.make(notes, { full });
@@ -132,7 +130,7 @@
             const ok = document.execCommand('copy'); t.remove();
             if (!ok) { say('The clipboard did not take it. Press the button once more.'); return; }
         }
-        for (const n of notes) { n.copied = new Date().toISOString(); await keep.put(n); }
+        for (const n of notes) if (await keep.get(n.id)) { n.copied = new Date().toISOString(); await keep.put(n); }
         say(notes.length > 1 ? `${notes.length} notes are on the clipboard as one prompt.` : 'The prompt is on the clipboard. Paste it into any agent.');
     }
 
@@ -168,6 +166,7 @@
         if (!here && n.page) out.push(h('div', { class: 'wb-shots' }, h('button', { type: 'button', class: 'wb-btn', onclick: () => ext.tabs.create({ url: n.page.url }) }, icon('link', 16), 'Open its page'), h('button', { type: 'button', class: 'wb-btn', onclick: async () => { await save(); await start(true); } }, icon('plus', 16), 'New note here')));
         if (!site.ours && site.host) out.push(h('p', { class: 'wb-ref' }, `${site.host} is not our site, so this note is a reference: it says what you noticed there and asks for no change by itself.`));
         out.push(field('text', site.ours ? 'What is wrong?' : 'What did you notice?', '', 'text', site.ours ? 'The box covers the timeline' : 'I like how this menu opens'));
+        out.push(shared.already());
         if (n.marks.length) out.push(h('ol', { class: 'wb-list', 'aria-label': 'Marks' }, n.marks.map(markRow)));
         out.push(field('want', site.ours ? 'What should it be instead?' : 'What should we do with it?', '(optional)', site.ours ? 'want' : 'use', site.ours ? 'Off the timeline, small, in the corner' : 'Leave empty for a reference only'));
 
@@ -175,8 +174,8 @@
         const shot = (want, ic, name, off) => h('button', { type: 'button', class: 'wb-btn', disabled: !!busy || !here || off, onclick: () => (want === 'box' ? use('shot') : picture(want)) }, icon(ic, 16), name);
         out.push(h('section', { class: 'wb-field' }, h('h2', { class: 'wb-title' }, 'Pictures'),
             h('div', { class: 'wb-shots' }, shot('page', 'window', 'Page'), shot('box', 'scissors', 'A part'), shot('marks', 'camera', 'The marks', !n.marks.length)),
-            n.pictures.length ? h('ul', { class: 'wb-pics' }, n.pictures.map((p) => { const img = h('img', { alt: `${p.name}, ${p.width} x ${p.height}`, loading: 'lazy' }); urlOf(p.id).then((u) => { if (u) img.src = u; });
-                return h('li', {}, img, iconButton('trash', `Delete the picture: ${p.name}`, async () => { n.pictures = n.pictures.filter((x) => x.id !== p.id); changed(); draw(); if (urls.has(p.id)) { URL.revokeObjectURL(urls.get(p.id)); urls.delete(p.id); } await keep.removePicture(p.id).catch(() => say('The picture could not be deleted from this device.')); }), iconButton('copy', `Copy the picture: ${p.name}`, () => copyPicture(p.id)), h('span', {}, p.name)); })) : null));
+            n.pictures.length ? h('ul', { class: 'wb-pics' }, n.pictures.map((p) => { const img = shared.image(n.id, p, true);
+                return h('li', {}, img, iconButton('trash', `Delete the picture: ${p.name}`, async () => { try { await shared.removePicture(n, p); } catch (err) { say(err.message); return; } n.pictures = n.pictures.filter((x) => x.id !== p.id); changed(); draw(); await keep.removePicture(p.id).catch(() => say('The picture could not be deleted from this device.')); }), iconButton('copy', `Copy the picture: ${p.name}`, () => copyPicture(p.id)), h('span', {}, p.name)); })) : null));
 
         const hid = covers.filter((c) => c.covered).length;
         if (covers.length && here) {
@@ -184,6 +183,7 @@
                 h('ul', { class: 'wb-covers' }, covers.slice(0, 60).map((c) => h('li', {}, h('span', {}, `${c.kind[0].toUpperCase()}${c.kind.slice(1)} `, h('small', {}, `in ${c.near}`)), h('button', { type: 'button', class: 'wb-btn', 'aria-pressed': String(!c.covered), onclick: async () => { covers = (await ask('uncover', { key: c.key, on: c.covered })).covers; await reread(); draw(); } }, icon(c.covered ? 'eye' : 'eye-off', 16), c.covered ? 'Show it' : 'Cover it')))));
             out.push(box);
         }
+        out.push(shared.under(n));
         return out;
     }
     let coversOpen = false;
@@ -196,25 +196,29 @@
         } catch { say('This browser did not let the picture onto the clipboard.'); }
     }
 
-    let listed = [];
+    let listed = [], whose = 'all';
     function listView() {
         const line = (n) => n.text.trim().split('\n')[0] || (n.marks.find((m) => m.words) || {}).words || plural(n.marks.length, 'mark');
-        return [h('div', { class: 'wb-row' }, iconButton('back', 'Back to the note', () => { view = 'note'; picked.clear(); draw(); }), h('h2', { class: 'wb-title' }, 'Notes on this device')),
+        if (shared.reading) return shared.other();
+        const seg = h('div', { class: 'wb-seg', role: 'radiogroup', 'aria-label': 'Whose notes' }, [['all', 'Everybody'], ['here', 'This device']].map(([v, t]) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(whose === v), onclick: () => { whose = v; picked.clear(); draw(); } }, t)));
+        const top = h('div', { class: 'wb-row' }, iconButton('back', 'Back to the note', () => { view = 'note'; picked.clear(); draw(); }), h('h2', { class: 'wb-title' }, 'Notes'), h('span', { class: 'wb-push' }), seg);
+        if (whose === 'all') return [top, ...shared.list()];
+        return [top,
             listed.length ? h('ul', { class: 'wb-list' }, listed.map((n) => h('li', { class: 'wb-note' },
                 h('button', { type: 'button', class: 'wb-tick', role: 'checkbox', 'aria-checked': String(picked.has(n.id)), 'aria-label': `Choose: ${line(n)}`, onclick: () => { if (!picked.delete(n.id)) picked.add(n.id); draw(); } }),
                 h('button', { type: 'button', class: 'wb-open', onclick: () => openNote(n.id) }, h('b', {}, line(n)), h('small', {}, `${self.OVWbSites.of((n.page || {}).url).host} · ${plural(n.marks.length, 'mark')} · ${new Date(n.touched).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`)),
-                iconButton('trash', `Delete: ${line(n)}`, async (e) => { const b = e.currentTarget; if (!b.dataset.sure) { b.dataset.sure = '1'; b.style.color = 'var(--danger)'; say('Press again to delete it for good.'); setTimeout(() => { delete b.dataset.sure; b.style.color = ''; }, 4000); return; } await keep.remove(n.id); picked.delete(n.id); if (draft.note.id === n.id) await start(true); listed = await keep.list(); view = 'list'; draw(); }))))
+                iconButton('trash', `Delete: ${line(n)}`, async (e) => { const b = e.currentTarget; if (!b.dataset.sure) { b.dataset.sure = '1'; b.style.color = 'var(--danger)'; say('Press again to delete it for good.'); setTimeout(() => { delete b.dataset.sure; b.style.color = ''; }, 4000); return; } try { await shared.remove(n); } catch (err) { say(err.message); return; } await keep.remove(n.id); picked.delete(n.id); if (draft.note.id === n.id) await start(true); listed = await keep.list(); view = 'list'; draw(); }))))
                 : h('p', { class: 'wb-hint' }, 'No notes yet. What you mark is kept here by itself.'),
             h('p', { class: 'wb-hint' }, 'Kept only in this browser. A note nobody opened for 30 days goes by itself.')];
     }
     function foot() {
         const n = draft && draft.note, f = $('foot'), many = view === 'list';
-        f.hidden = many ? !picked.size : !n || draft.empty();
+        f.hidden = many ? whose === 'all' || !picked.size : !n || draft.empty();
         if (f.hidden) { f.replaceChildren(); return; }
         const seg = h('div', { class: 'wb-seg', role: 'radiogroup', 'aria-label': 'Length' }, [[false, 'Short'], [true, 'Full']].map(([v, t]) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(full === v), onclick: () => { full = v; foot(); } }, t)));
         const go = h('button', { type: 'button', class: 'wb-btn is-main', id: 'copy', onclick: async () => { await save(); await copy(many ? listed.filter((x) => picked.has(x.id)) : [n]); } }, icon('copy', 18), many ? `Copy ${plural(picked.size, 'note')} as ${picked.size === 1 ? 'a' : 'one'} prompt` : 'Copy as a prompt');
         const next = many || trouble ? null : iconButton('plus', 'New note', async () => { await save(); await start(true); $('text').focus(); });
-        f.replaceChildren(h('div', { class: 'wb-row' }, seg, go, next));
+        f.replaceChildren(...[many ? null : shared.line(n), h('div', { class: 'wb-row' }, seg, go, next)].filter(Boolean));
     }
     /** The whole panel again; the field a person is in keeps its words, its place and the focus. */
     function draw() {
@@ -225,6 +229,9 @@
         if (again) { again.focus({ preventScroll: true }); try { again.setSelectionRange(from, to); } catch { /* not a text field */ } }
         document.scrollingElement.scrollTop = y;
     }
+
+    const shared = self.OVWbShared.create({ ext, h, icon, iconButton, plural, say, draw: () => draw(), keep, live: () => draft && draft.note, openOwn: openNote });
+    self.OVWbPanel = { copy };
 
     // ── Open and close ──────────────────────────────────────────────────────────────────────────────────────────────
     $('all').append(icon('list', 18)); $('own').append(icon('window', 18)); $('own').hidden = own;
@@ -242,6 +249,7 @@
 
     draw();
     keep.clean().catch(() => {});
+    shared.connect().catch(() => {});
     connect().then(() => start()).catch((e) => {
         trouble = /chrome:|about:|extension|Cannot access|Missing host|not allowed|gallery|cannot be scripted/i.test(String(e && e.message)) ? 'The browser lets no extension onto this page, or it was not opened from here.' : `${String(e && e.message || e).slice(0, 160)}`;
         draft = create(null); draw();
