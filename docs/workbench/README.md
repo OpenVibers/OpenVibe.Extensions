@@ -26,6 +26,13 @@ Esc puts the tool down. Each mark has a number, its own words, and stays on its 
 
 ![What is marked](picture.webp)
 
+**Find problems.** Beside Pictures, press *Find problems* to see text that is cut off, elements that make the page too wide,
+and small touch targets; it reads the layout without taking a picture or changing the page.
+Press a finding to see its place, then *Mark it* or *Mark all* to put the measurements into the note.
+Intentional ellipses, scrollers, inline links and already enlarged touch areas are left alone; an empty list says nothing was found.
+
+![Synthetic local example: the findings list and marked page](problems.webp)
+
 **Copy as a prompt.** *Full* has every measurement, *Short* the essentials. Paste it into Claude Code, Codex, ChatGPT or any
 other agent: it says which repository, which file and how to check. The list button at the top holds all your notes: tick
 several and copy them as one.
