@@ -67,4 +67,27 @@ function fixture() {
     assert.equal(m.state().active,false);assert.equal(m.stripActive,false);
     assert.equal(other.playbackRate,1);assert.equal(other.playState,'running');assert.equal(other.currentTime,400);
 }
-console.log('workbench motion: speeds, late animation, pause and step, strip geometry, negative delay, cancelled animation, restoration, and scrubbed prompt facts passed');
+// positive-delay-strip: a 100 ms out-and-back slide after an 800 ms delay (x 10 → 110 at 850 ms → 10) is sampled while it
+// runs, 800–900 ms, so the frames show it moving; before, seven frames fell in the delay and the last after it returned.
+{
+    const f=fixture(),el=f.target(),b=f.add(el,{currentTime:0});
+    b.effect.getComputedTiming=()=>({duration:100,delay:800,easing:'linear',iterations:1,endTime:900});
+    el.getBoundingClientRect=()=>{const p=(b.currentTime-800)/100,x=p>=0&&p<1?10+200*Math.min(p,1-p):10;return {left:x,top:20,right:x+80,bottom:70,width:80,height:50};};
+    const p=f.m.beginStrip(el);
+    assert.deepEqual(p.times,[800,814.3,828.6,842.9,857.1,871.4,885.7,900]);
+    const xs=p.times.map((t,i)=>{f.m.frame(i);return el.getBoundingClientRect().left;});
+    assert.ok(Math.max(...xs)>90,'the strip shows the slide '+xs);assert.ok(new Set(xs).size>=4,'the frames differ '+xs);
+    f.m.endStrip();assert.equal(b.currentTime,0);
+}
+// gap-between-animations-strip: two parts of the mark run at 0–100 ms and 800–900 ms; no frame lands in the still gap.
+{
+    const f=fixture(),el=f.target(),kid=f.target(),c=f.add(kid,{currentTime:0}),d=f.add(kid,{currentTime:0});
+    el.contains=x=>x===el||x===kid;
+    c.effect.getComputedTiming=()=>({duration:100,delay:0,easing:'linear',iterations:1,endTime:100});
+    d.effect.getComputedTiming=()=>({duration:100,delay:800,easing:'linear',iterations:1,endTime:900});
+    const p=f.m.beginStrip(el);
+    assert.equal(p.times[0],0);assert.equal(p.times[7],900);assert.ok(p.times.every(t=>t<=100||t>=800),'no frame in the gap '+p.times);
+    assert.equal(p.times.filter(t=>t<=100).length,4);
+    f.m.endStrip();
+}
+console.log('workbench motion: speeds, late animation, pause and step, strip geometry, negative and positive delay, gaps, cancelled animation, restoration, and scrubbed prompt facts passed');

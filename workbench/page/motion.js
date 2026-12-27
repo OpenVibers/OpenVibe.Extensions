@@ -23,6 +23,34 @@
         const last = finite(t.endTime) ? t.endTime : Infinity;
         return Math.min(last, d + k * dur - (k < n ? 0.1 : 0));
     }
+    /*
+     * When a strip of this animation can show it moving: from the end of its delay (or 0, already running) to reach(),
+     * on 0.1 ms steps and no later than one minute. Before the delay ends the element stands still, so frames there show
+     * nothing; null when nothing of it moves within that minute.
+     */
+    function span(t) {
+        const s = Math.ceil(Math.max(0, finite(t.delay) ? t.delay : 0) * 10) / 10, e = Math.floor(Math.min(60000, reach(t)) * 10) / 10;
+        return e > s ? [s, e] : null;
+    }
+    /*
+     * count times spread evenly over the moments some selected animation runs: the gaps where none of them runs (a
+     * positive delay, one animation ending before the next begins) get no frame, so every frame can show movement.
+     */
+    function sample(spans, count) {
+        const merged = [];
+        for (const [s, e] of spans.slice().sort((a, b) => a[0] - b[0]))
+            if (merged.length && s <= merged[merged.length - 1][1]) merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], e);
+            else merged.push([s, e]);
+        const total = merged.reduce((sum, [s, e]) => sum + e - s, 0);
+        return Array.from({ length: count }, (_, i) => {
+            let u = total * i / (count - 1);
+            for (const [s, e] of merged) {
+                if (u <= e - s + 1e-9) return Math.min(e, Math.max(s, Math.round((s + u) * 10) / 10));
+                u -= e - s;
+            }
+            return merged[merged.length - 1][1];
+        });
+    }
     function rate(a, v) {
         const t = a.currentTime;
         if (a.playbackRate !== v) { a.playbackRate = v; if (finite(t)) a.currentTime = t; }
@@ -142,15 +170,14 @@
         function beginStrip(el, count = 8) {
             if (strip || !el || media(el) || !el.isConnected || !Number.isInteger(count) || count < 8 || count > 12)
                 throw new Error('Choose one visible moving element, not a canvas, frame or media player.');
-            const selected = animations().filter(a => inside(a, el) && finite(timing(a).duration) && timing(a).duration > 0 && reach(timing(a)) > 0);
+            const selected = animations().filter(a => inside(a, el) && finite(timing(a).duration) && timing(a).duration > 0 && span(timing(a)));
             if (!selected.length) throw new Error('No CSS or Web Animation on this mark; ' + NOTICE);
             const before = { active, speed, paused, times: new Map(animations().map(a => [a, snapshot(a)])) };
             try {
                 start(); paused = true;
                 for (const [a, old] of records) apply(a, old);
-                // Rounded down so that no label is later than the animation can show.
-                const end = Math.floor(Math.min(60000, Math.max(...selected.map(a => reach(timing(a))))) * 10) / 10;
-                const times = Array.from({ length: count }, (_, i) => Math.round(end * i / (count - 1) * 10) / 10);
+                // Only while the marked animations run: a delayed one stands still until its delay ends.
+                const times = sample(selected.map(a => span(timing(a))), count);
                 strip = { el, before, animations: selected, times };
                 // Use one region for the entire run so a moving box visibly moves from frame to frame.
                 const rs = times.map(seek), x = Math.floor(Math.min(...rs.map(r => r.left))), y = Math.floor(Math.min(...rs.map(r => r.top)));
