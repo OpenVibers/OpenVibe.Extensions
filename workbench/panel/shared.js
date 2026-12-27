@@ -64,10 +64,11 @@
                 draw();
             }
             const pictures = new Map();
-            function image(noteId, p) {
+            /** A picture from this device, or from Codes when it is there: one that never went out is asked of nobody. */
+            function image(noteId, p, mine) {
                 const img = h('img', { alt: p.name, loading: 'lazy' }), key = p.id;
                 const show = (u) => { if (u) img.src = u; };
-                if (!pictures.has(key)) pictures.set(key, keep.picture(p.id).then((b) => b || cloud.picture(noteId, p.id)).then((b) => URL.createObjectURL(b)).catch(() => null));
+                if (!pictures.has(key)) pictures.set(key, keep.picture(p.id).then((b) => b || (mine && !p.sent ? Promise.reject(new Error('gone')) : cloud.picture(noteId, p.id))).then((b) => URL.createObjectURL(b)).catch(() => null));
                 pictures.get(key).then(show);
                 return img;
             }

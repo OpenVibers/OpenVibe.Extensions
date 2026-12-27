@@ -167,7 +167,7 @@
         const shot = (want, ic, name, off) => h('button', { type: 'button', class: 'wb-btn', disabled: !!busy || !here || off, onclick: () => (want === 'box' ? use('shot') : picture(want)) }, icon(ic, 16), name);
         out.push(h('section', { class: 'wb-field' }, h('h2', { class: 'wb-title' }, 'Pictures'),
             h('div', { class: 'wb-shots' }, shot('page', 'window', 'Page'), shot('box', 'scissors', 'A part'), shot('marks', 'camera', 'The marks', !n.marks.length)),
-            n.pictures.length ? h('ul', { class: 'wb-pics' }, n.pictures.map((p) => { const img = shared.image(n.id, p);
+            n.pictures.length ? h('ul', { class: 'wb-pics' }, n.pictures.map((p) => { const img = shared.image(n.id, p, true);
                 return h('li', {}, img, iconButton('trash', `Delete the picture: ${p.name}`, async () => { try { await shared.removePicture(n, p); } catch (err) { say(err.message); return; } n.pictures = n.pictures.filter((x) => x.id !== p.id); changed(); draw(); await keep.removePicture(p.id).catch(() => say('The picture could not be deleted from this device.')); }), iconButton('copy', `Copy the picture: ${p.name}`, () => copyPicture(p.id)), h('span', {}, p.name)); })) : null));
 
         const hid = covers.filter((c) => c.covered).length;

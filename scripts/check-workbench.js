@@ -63,6 +63,7 @@ function codes() {
         if (p === '/same') return [200, { notes: body.selectors.includes('div.ovv-agent-overlay') ? [row(st.notes.get('nt_bobsnote001'))] : [] }];
         const n = m && st.notes.get(m[1]);
         if (m && !m[2] && req.method === 'PUT') { const old = n || { id: m[1], author: ada, revision: 0 }; st.notes.set(m[1], { ...old, note: body.note, title: body.note.text || 'marks', revision: old.revision + 1 }); return [n ? 200 : 201, { id: m[1], revision: old.revision + 1, created: !n }]; }
+        if (!n) st.missed = [...(st.missed || []), `${req.method} ${p}`];
         if (!n) return [404, { code: 'workbench.not_found', detail: 'there is no such note' }];
         if (m[2] === 'comments') { const c = { id: 'cm_1', author: ada, text: body.text, at }; st.comments.set(n.id, [...(st.comments.get(n.id) || []), c]); return [201, c]; }
         if (m[2] === 'status') { n.status = body.status; return [200, { id: n.id, status: n.status }]; }
@@ -302,7 +303,7 @@ async function main() {
         // Opened again on the same page the note is new (it went out); closed, nothing of ours stays.
         await browser.send('Target.closeTarget', { targetId: (await get('/json/list')).find((t) => t.url.includes('panel/panel.html')).id });
         await until('the page to be left alone', () => run(page, 'document.querySelectorAll("[popover]").length === 0'), 6000);
-        expect(!bad.length, `the panel had errors: ${bad.join(' | ')}`);
+        expect(!bad.length, `the panel had errors: ${bad.join(' | ')}${shared.missed ? ` (asked for what is not there: ${shared.missed.join(', ')})` : ''}`);
         return { failures, seen };
     } finally {
         open.forEach((c) => { try { c.close(); } catch { /* closed */ } });
