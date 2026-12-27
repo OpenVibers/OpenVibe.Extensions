@@ -120,6 +120,10 @@ function addWorkbench(files) {
     m.commands = { 'open-workbench': { suggested_key: { default: 'Alt+Shift+M' }, description: 'Open or close the Workbench on this tab' } };
     if (m.background.service_worker) m.background.service_worker = 'background-staff.js'; else m.background.scripts = ['background-staff.js'];
     files.set('manifest.json', Buffer.from(JSON.stringify(m, null, 2) + '\n'));
+    // The staff build signs in for one thing more: the staff's shared notes on OpenVibe.Codes.
+    const config = files.get('lib/config.js').toString('utf8'), scoped = config.replace(/(OAUTH_SCOPES: Object\.freeze\(\[[^\]]*)\]/, "$1, 'workbench']");
+    if (scoped === config) throw new Error('lib/config.js has no OAUTH_SCOPES to add to');
+    files.set('lib/config.js', Buffer.from(scoped));
     const popup = files.get('popup.html').toString('utf8');
     files.set('popup.html', Buffer.from(popup.replace('</body>', '<script src="workbench/lib/open.js"></script>\n<script src="workbench/popup-button.js"></script>\n</body>')));
 }

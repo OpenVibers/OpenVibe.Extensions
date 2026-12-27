@@ -48,6 +48,33 @@ window.poke = () => { const h = document.querySelector('[popover="manual"]'); if
   return [String(h.shadowRoot), h.innerHTML, h.textContent, document.body.innerText.includes('This must not')].join('|'); };
 </script></body></html>`;
 
+/** OpenVibe.Codes as the panel knows it: who is staff, the notes, the comments. It keeps what it is sent. */
+const TOKEN = (scope) => `${Buffer.from('{"alg":"RS256","typ":"JWT"}').toString('base64url')}.${Buffer.from(JSON.stringify({ iss: 'https://openvibe.network/dock', sub: 'usr_ada', username: 'ada', client_id: 'companion', scope, fam: 'fam_0123456789abcdef01234567' })).toString('base64url')}.signature`;
+function codes() {
+    const st = { down: false, asked: [], notes: new Map(), comments: new Map(), pictures: new Map() }, bob = { subject: 'usr_bob', name: 'Bob' }, ada = { subject: 'usr_ada', name: 'Ada' };
+    const at = '2026-12-26T20:00:00.000Z', row = (n) => ({ id: n.id, title: n.title, site: HOST, repository: 'OpenVibers/OpenVibe.MediaHub', url: `http://${HOST}/watch?v=1`, status: n.status || 'open', revision: n.revision, author: n.author, marks: n.note.marks.length, comments: (st.comments.get(n.id) || []).length, created_at: at, updated_at: at });
+    st.notes.set('nt_bobsnote001', { id: 'nt_bobsnote001', title: "Bob's <b>note</b>", author: bob, revision: 1, note: { at, text: "Bob's <b>note</b>", want: '', use: '', page: { url: `http://${HOST}/watch?v=2` }, marks: [{ id: 'm1', n: 1, kind: 'element', words: 'Same thing', on: { name: 'div.ovv-agent-overlay', selector: '.ovv-agent-overlay' } }] } });
+    st.answer = (req) => {
+        const u = new URL(req.url), p = u.pathname.replace('/api/v1/workbench', ''), body = req.postData && /json/.test(req.headers['Content-Type'] || '') ? JSON.parse(req.postData) : null, m = /^\/notes\/([^/]+)(?:\/(comments|status|pictures)(?:\/([^/]+))?)?$/.exec(p);
+        st.asked.push(`${req.method} ${p}`);
+        if (st.down) return [503, { code: 'busy', detail: 'Codes is busy' }];
+        if (!/^Bearer .+\..+\.signature$/.test(req.headers.Authorization || '')) return [401, { code: 'auth.required' }];
+        if (p === '/me') return [200, { ...ada, owner: false }];
+        if (p === '/notes') return [200, { notes: [...st.notes.values()].map(row), next: null }];
+        if (p === '/filters') return [200, { sites: [{ site: HOST, notes: st.notes.size }], people: [{ subject: bob.subject, name: 'Bob', notes: 1 }] }];
+        if (p === '/same') return [200, { notes: body.selectors.includes('div.ovv-agent-overlay') ? [row(st.notes.get('nt_bobsnote001'))] : [] }];
+        const n = m && st.notes.get(m[1]);
+        if (m && !m[2] && req.method === 'PUT') { const old = n || { id: m[1], author: ada, revision: 0 }; st.notes.set(m[1], { ...old, note: body.note, title: body.note.text || 'marks', revision: old.revision + 1 }); return [n ? 200 : 201, { id: m[1], revision: old.revision + 1, created: !n }]; }
+        if (!n) st.missed = [...(st.missed || []), `${req.method} ${p}`];
+        if (!n) return [404, { code: 'workbench.not_found', detail: 'there is no such note' }];
+        if (m[2] === 'comments') { const c = { id: 'cm_1', author: ada, text: body.text, at }; st.comments.set(n.id, [...(st.comments.get(n.id) || []), c]); return [201, c]; }
+        if (m[2] === 'status') { n.status = body.status; return [200, { id: n.id, status: n.status }]; }
+        if (m[2] === 'pictures' && req.method === 'PUT') { st.pictures.set(m[3], n.id); return [201, { id: m[3], created: true }]; }
+        return [200, { ...row(n), may_change: n.author === ada, note: n.note, pictures: [], comments: st.comments.get(n.id) || [], history: [] }];
+    };
+    return st;
+}
+
 function cdp(url) {
     const ws = new WebSocket(url), waiting = new Map(), events = new Map(); let id = 0;
     ws.addEventListener('message', (ev) => {
@@ -77,7 +104,8 @@ async function main() {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ov-workbench-')), shots = process.env.OV_SHOTS;
     const server = http.createServer((req, res) => {
         if (req.url.startsWith('/css/video.css')) { res.writeHead(200, { 'Content-Type': 'text/css' }); return res.end(CSS); }
-        res.writeHead(200, { 'Content-Type': 'text/html', 'Content-Security-Policy': "default-src 'self'; script-src 'unsafe-inline'; frame-src *" });
+        // The layout examples are styled in the page itself: without style-src their CSS is refused and nothing is laid out as meant.
+        res.writeHead(200, { 'Content-Type': 'text/html', 'Content-Security-Policy': `default-src 'self'; script-src 'unsafe-inline'; frame-src *${req.url === '/problems' ? "; style-src 'unsafe-inline'" : ''}` });
         if (String(req.headers.host).startsWith('openvibe.email')) return res.end(MAILBOX);
         if (req.url === '/problems') return res.end(PROBLEMS);
         return res.end(req.url === '/frame' ? '<p>Card 4242 4242 4242 4242</p>' : PAGE);
@@ -109,7 +137,13 @@ async function main() {
         const tab = await run(sw, `chrome.tabs.query({ url: 'http://${HOST}/*' }).then((t) => t[0].id)`);
         const panel = await attach((await browser.send('Target.createTarget', { url: `chrome-extension://${ext}/workbench/panel/panel.html?tab=${tab}&own=1`, newWindow: true, width: 420, height: 860 })).targetId);
         const bad = []; panel.on('Runtime.exceptionThrown', (e) => bad.push(e.exceptionDetails.exception ? e.exceptionDetails.exception.description : e.exceptionDetails.text));
-        await panel.send('Log.enable'); panel.on('Log.entryAdded', ({ entry }) => { if (entry.level === 'error') bad.push(entry.text); });
+        await panel.send('Log.enable'); panel.on('Log.entryAdded', ({ entry }) => { if (entry.level === 'error' && !/status of 503/.test(entry.text)) bad.push(entry.text); });   // 503: the stand-in for Codes is told to be busy once
+        // Nobody asks the real sites here: Codes is the stand-in above, everything else gets nothing.
+        const shared = codes();
+        const stand = async (c) => { c.on('Fetch.requestPaused', (p) => { const [status, body] = p.request.url.startsWith('https://openvibe.codes/api/v1/workbench') ? shared.answer(p.request) : [500, {}];
+            c.send('Fetch.fulfillRequest', { requestId: p.requestId, responseCode: status, responseHeaders: [{ name: 'Content-Type', value: 'application/json' }, { name: 'Access-Control-Allow-Origin', value: '*' }, { name: 'Access-Control-Allow-Headers', value: '*' }, { name: 'Access-Control-Allow-Methods', value: '*' }], body: Buffer.from(JSON.stringify(body)).toString('base64') }).catch(() => {}); });
+            await c.send('Fetch.enable', { patterns: [{ urlPattern: 'https://*' }] }); };
+        await stand(panel);
         await until('the tools', () => run(panel, 'document.querySelectorAll(".wb-tool:not(:disabled)").length === 6'));
         await run(sw, `chrome.tabs.update(${tab}, { active: true })`);
 
@@ -193,6 +227,40 @@ async function main() {
         const named = await run(sw, `chrome.scripting.executeScript({ target: { tabId: ${tab} }, func: () => OVWbDescribe.element(document.querySelector('#labelled'), new Set()).text }).then((r) => r[0].result)`);
         expect(/covered: email/.test(named) && !named.includes(MAIL) && !named.includes(SECRET), `a marked field says: ${named}`);
 
+        // Signed out, everything stayed here; signed in, the note goes out by itself with its pictures, and only once.
+        const had = await marks(), back = () => run(panel, `document.querySelectorAll('.wb-mark').length === ${had}`), photos = await pictures();
+        const where = () => run(panel, 'document.querySelector(".wb-where").textContent');
+        expect(/Only on this device/.test(await where()) && shared.notes.size === 1 && !shared.asked.length, `signed out something was asked: ${shared.asked.join(', ')}`);
+        const sign = (scope) => run(panel, `chrome.storage.session.set(${JSON.stringify({ dockAccess: { token: TOKEN(scope), expires_at: Date.now() + 3600000, scope, username: 'ada', sub: 'usr_ada' } })}).then(() => true)`);
+        await sign('dock agent.view'); await panel.send('Page.reload'); await until('the panel again', back, 12000).catch(async (e) => { throw new Error(`${e.message}: ${await run(panel, 'document.body.innerText.slice(0, 500) + " | " + document.querySelectorAll(".wb-mark").length')} ${bad.join(' ')}`); });
+        expect(/Only on this device/.test(await where()) && !shared.asked.length, 'a sign-in for something else was used');
+        shared.down = true; await sign('dock workbench'); await panel.send('Page.reload'); await until('the panel once more', back, 12000);
+        await until('the word that it waits', async () => /busy/.test(await where()));
+        shared.down = false; await panel.send('Page.reload');
+        await until('the note at Codes', () => shared.notes.size === 2 && shared.pictures.size === photos, 15000);
+        await until('the word that it is out', async () => /The staff can see it/.test(await where()));
+        const mineId = [...shared.notes.keys()].find((k) => k !== 'nt_bobsnote001'), sent = JSON.stringify(shared.notes.get(mineId).note);
+        expect(shared.notes.get(mineId).revision === 1, 'the note was sent more than once');
+        for (const v of [SECRET, MAIL, 'hunter2', 'abcdef']) expect(!sent.includes(v), `the shared note holds ${v}`);
+        await run(panel, 'document.querySelector("#want").focus()'); await panel.send('Input.insertText', { text: 'In the corner' });
+        await until('the change at Codes', () => shared.notes.get(mineId).note.want === 'In the corner', 8000);
+        await run(panel, 'document.querySelector("#comment").focus()'); await panel.send('Input.insertText', { text: 'I see it too' });
+        await run(panel, '[...document.querySelectorAll(".wb-say-it .wb-btn")][0].click()');
+        await until('the comment', () => run(panel, '[...document.querySelectorAll(".wb-talk .wb-said")].some((p) => p.textContent === "I see it too")'));
+
+        // Somebody marked this already; and everybody's notes, where a note is only ever text.
+        await tool('Pick'); await press(...await middle('.ovv-agent-overlay')); await until('one more mark', async () => await marks() === had + 1);
+        await until('who marked it before', () => run(panel, '[...document.querySelectorAll(".wb-ref")].some((p) => p.textContent.includes("Bob marked this already"))'));
+        await run(panel, `[...document.querySelectorAll('[aria-label^="Delete mark"]')].pop().click()`); await tool('Pick');
+        await run(panel, 'document.querySelector("#all").click()'); await until('the list', () => run(panel, 'document.querySelectorAll(".wb-note.is-shared").length === 2')).catch(async (e) => { throw new Error(`${e.message}: ${await run(panel, 'document.body.innerText.slice(0, 600)')} ${shared.asked.slice(-6)} ${bad.join(' ')}`); });
+        await pic(panel, 'everybody');
+        await run(panel, '[...document.querySelectorAll(".wb-note .wb-open")].find((b) => b.textContent.includes("Bob")).click()');
+        await until("Bob's note", () => run(panel, 'document.querySelector(".wb-mark.is-read") !== null'));
+        expect(await run(panel, 'document.querySelector("main b") === null && document.querySelector(".wb-said").textContent === "Bob\'s <b>note</b>"'), 'a note was drawn as markup');
+        await pic(panel, 'bobs-note');
+        await run(panel, `document.querySelector('[aria-label="Back to the list"]').click()`); await run(panel, `document.querySelector('[aria-label="Back to the note"]').click()`);
+        await until('my note again', () => run(panel, 'document.querySelector("#copy") !== null'));
+
         // The prompt.
         await run(panel, `navigator.clipboard.writeText = (t) => { window.copied = t; return Promise.resolve(); }; document.querySelector('#copy').click()`);
         const text = await until('the prompt', () => run(panel, 'window.copied || ""')); seen.prompt = text;
@@ -217,6 +285,7 @@ async function main() {
         await tool('Pick');
         await run(panel, `[...document.querySelectorAll('.wb-shots .wb-btn')].find((b) => b.textContent.trim() === 'Page').click()`);
         await run(panel, 'document.querySelector("#all").click()');
+        await until('whose notes', () => run(panel, `(() => { const b = [...document.querySelectorAll('.wb-seg button')].find((x) => x.textContent === 'This device'); if (b) b.click(); return !!b; })()`));
         await until('the list', () => run(panel, `!![...document.querySelectorAll('.wb-open')].find((b) => b.textContent.includes('Seen elsewhere'))`));
         await run(panel, `[...document.querySelectorAll('.wb-open')].find((b) => b.textContent.includes('Seen elsewhere')).click()`);
         await until('the other note', () => run(panel, 'document.querySelector("#text") && document.querySelector("#text").value === "Seen elsewhere"'));
@@ -239,18 +308,12 @@ async function main() {
         // Opened again on the same page the note is new (it went out); closed, nothing of ours stays.
         await browser.send('Target.closeTarget', { targetId: (await get('/json/list')).find((t) => t.url.includes('panel/panel.html')).id });
         await until('the page to be left alone', () => run(page, 'document.querySelectorAll("[popover]").length === 0'), 6000);
-        expect(!bad.length, `the panel had errors: ${bad.join(' | ')}`);
+        expect(!bad.length, `the panel had errors: ${bad.join(' | ')}${shared.missed ? ` (asked for what is not there: ${shared.missed.join(', ')})` : ''}`);
         // Find problems in the extension's isolated, already authorized tab; no page words or account values returned.
         const probId = (await browser.send('Target.createTarget', { url: `http://${HOST}/problems` })).targetId;
         const prob = await attach(probId);
         await until('the layout examples', () => run(prob, 'document.querySelector("#many")?.children.length === 5000'));
         const probTab = await run(sw, `chrome.tabs.query({ url: 'http://${HOST}/problems' }).then(t=>t[0].id)`);
-        const problemPanelId = (await browser.send('Target.createTarget', { url: `chrome-extension://${ext}/workbench/panel/panel.html?tab=${probTab}&own=1`, newWindow: true, width: 420, height: 860 })).targetId;
-        const pp = await attach(problemPanelId);
-        await until('the layout panel', () => run(pp, 'document.querySelectorAll(".wb-tool:not(:disabled)").length === 6'));
-        const foundButton = await run(pp, '!!document.querySelector("#find-problems")');
-        expect(foundButton, 'Find problems is not present in the mounted panel');
-        if (!foundButton) return { failures, seen };
         const report = async (width, coarse = false) => {
             await prob.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: false });
             await prob.send('Emulation.setTouchEmulationEnabled', { enabled: coarse, maxTouchPoints: 1 });
@@ -266,15 +329,29 @@ async function main() {
             console.log(`workbench problems: ${width}px ${coarse?'coarse':'fine'}, ${pairs.length} findings, ${out.ms.toFixed(1)}ms`);
             return out;
         };
+        // The scanner first, in the same world the panel puts it in; the page ends at 390 px and keeps that size, so the panel
+        // that opens next is not told of a new size while its list is shown (a new size rightly clears what was found).
+        await run(sw, `chrome.scripting.executeScript({ target: { tabId: ${probTab} }, files: ['/workbench/lib/scrub.js', '/workbench/page/describe.js', '/workbench/page/problems.js'] }).then(() => true)`);
         seen.problems = [await report(390), await report(1280), await report(1280,true)];
         await report(390);
+        // Still signed in from above: this panel, too, asks only the stand-in for Codes, from its first request on.
+        const problemPanelId = (await browser.send('Target.createTarget', { url: 'about:blank', newWindow: true, width: 420, height: 860 })).targetId;
+        const pp = await attach(problemPanelId); await stand(pp);
+        await pp.send('Page.navigate', { url: `chrome-extension://${ext}/workbench/panel/panel.html?tab=${probTab}&own=1` });
+        await until('the layout panel', () => run(pp, 'document.querySelectorAll(".wb-tool:not(:disabled)").length === 6'));
+        const foundButton = await run(pp, '!!document.querySelector("#find-problems")');
+        expect(foundButton, 'Find problems is not present in the mounted panel');
+        if (!foundButton) return { failures, seen };
         await run(pp, 'document.querySelector("#find-problems").click()');
-        await until('the diagnostic list', () => run(pp, 'document.querySelectorAll(".wb-problem").length===5'));
+        await until('the diagnostic list', () => run(pp, 'document.querySelectorAll(".wb-problem").length===5')).catch(async (e) => { throw new Error(`${e.message}: ${await run(pp, 'document.body.innerText.slice(0, 600)')}`); });
         await run(pp, 'document.querySelector(".wb-problem .wb-problem-show").click()');
         await pause(250);
         expect(await run(pp, 'document.querySelectorAll("[data-mark]").length')===0, 'show alone made a permanent mark');
+        const sameBefore = shared.asked.filter((a) => a === 'POST /same').length;
         await run(pp, 'document.querySelector(".wb-problem .wb-problem-mark").click()');
         await until('the first diagnostic mark', () => run(pp, 'document.querySelectorAll("[data-mark]").length===1'));
+        // A problem made a mark like any other: Codes is asked whether somebody marked the same thing already.
+        await until('who marked the problem before', () => shared.asked.filter((a) => a === 'POST /same').length > sameBefore, 4000).catch(() => expect(false, 'a problem marked was not looked up at Codes like any other mark'));
         expect(await run(pp, 'document.querySelector("[data-mark] textarea").value.length>0'), 'the diagnostic words did not go into the mark');
         await run(pp, 'document.querySelector("#mark-problems").click()');
         await until('all diagnostic marks', () => run(pp, 'document.querySelectorAll("[data-mark]").length===5'));
