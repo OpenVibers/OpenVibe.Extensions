@@ -23,6 +23,12 @@
     style(host, { all: 'initial', position: 'fixed', inset: '0', width: '100vw', height: '100vh', 'max-width': 'none', 'max-height': 'none', margin: '0', padding: '0', border: '0', background: 'transparent', overflow: 'hidden', 'pointer-events': 'none', 'z-index': '2147483647', 'color-scheme': 'light', display: 'block' });
     const shadow = host.attachShadow({ mode: 'closed' });
     D.ours = host;
+    const movement = root.OVWbMotion && root.OVWbMotion.create(document, {
+        exclude: el => el === host || host.contains(el),
+        clean: v => root.OVWbScrub.line(root.OVWbScrub.text(v), 100),
+    });
+    const resetMotion = () => { if (movement) movement.reset(); };
+    addEventListener('pagehide', resetMotion);
     const patches = div({ display: 'block' }), svg = document.createElementNS(SVG, 'svg'), tags = div({ display: 'block' });
     style(svg, { position: 'fixed', inset: '0', width: '100%', height: '100%', 'pointer-events': 'none', overflow: 'visible' });
     const layer = div({ position: 'fixed', inset: '0', display: 'none', 'pointer-events': 'auto', 'touch-action': 'none', cursor: 'crosshair', 'user-select': 'none', '-webkit-user-select': 'none' });
@@ -130,7 +136,7 @@
         patches.replaceChildren();
         if (!shooting) return;
         for (const s of secrets) {
-            if (!covered(s)) continue;
+            if (!shooting.strict && !covered(s)) continue;
             for (const r of s.rects()) {
                 if (r.width < 1 || r.height < 1 || r.bottom < -4 || r.top > innerHeight + 4) continue;
                 patches.append(div({ position: 'fixed', display: 'block', left: `${r.left - 2}px`, top: `${r.top - 1}px`, width: `${r.width + 4}px`, height: `${r.height + 2}px`, background: PATCH, 'border-radius': '4px' }));
@@ -149,7 +155,7 @@
                 if (el) { m.el = el; m.lost = false; } else if (!m.lost) { m.lost = true; say({ ev: 'gone', id: m.id, gone: true }); }
             }
             const now = `${innerWidth} ${innerHeight}`;
-            if (address !== location.href || size !== now) { const moved = address !== location.href; address = location.href; if (size) say({ ev: 'page', moved, page: D.page(allow.words) }); size = now; }
+            if (address !== location.href || size !== now) { const moved = address !== location.href; if (moved) resetMotion(); address = location.href; if (size) say({ ev: 'page', moved, page: D.page(allow.words) }); size = now; }
         }
         for (const m of marks.values()) draw(m);
         drawTools();
@@ -178,6 +184,7 @@
             g: !g ? {} : g.pts ? { pts: g.pts.map(rel) } : { x: g.x - r.left, y: g.y - r.top, w: g.w, h: g.h } };
         marks.set(m.id, m);
         const on = D.element(el, allow.words, allow.els);
+        if (movement) { const observed = movement.facts(el); if (observed.length) on.motion = observed; }
         if (kind === 'box') { on.inside = within(g); const r2 = g; on.drawn = { x: Math.round(r2.x + scrollX), y: Math.round(r2.y + scrollY), width: Math.round(r2.w), height: Math.round(r2.h) }; on.rect = on.drawn; }
         say({ ev: 'mark', mark: { id: m.id, kind, on, geo: { g: m.g, aw: r.width, ah: r.height } } });
     }
@@ -243,13 +250,17 @@
     const still = () => new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 60))); });
     async function shot(c) {
         if (c.phase === 'begin') {
-            const h = document.documentElement, list = scan(), shown = [...marks.values()].filter((m) => m.shown && !m.lost).map(where);
-            shooting = { was: tool, x: scrollX, y: scrollY, stuck: [] };
+            // The extra strip path cannot choose an arbitrary crop: the current, user-marked moving element owns it.
+            const strict = c.strict === true;
+            if (strict && (!movement || !movement.stripActive || c.want !== 'box')) throw new Error('There is no marked strip to photograph.');
+            const rect = strict ? movement.crop() : c.rect;
+            const h = document.documentElement, list = scan().map(s => strict ? { ...s, covered: true } : s), shown = [...marks.values()].filter((m) => m.shown && !m.lost).map(where);
+            shooting = { was: tool, x: scrollX, y: scrollY, stuck: [], strict };
             style(layer, { display: 'none' });
             const page = { w: h.clientWidth, h: Math.max(h.scrollHeight, innerHeight) };
             let area = { x: 0, y: 0, w: page.w, h: innerHeight }, scrolls = false;
             if (c.want === 'page') { area = { x: 0, y: 0, w: page.w, h: page.h }; scrolls = page.h > innerHeight + 1; }
-            if (c.want === 'box') { area = { x: c.rect.x - scrollX, y: c.rect.y - scrollY, w: c.rect.w, h: c.rect.h }; }
+            if (c.want === 'box') { area = { x: rect.x - scrollX, y: rect.y - scrollY, w: rect.w, h: rect.h }; }
             if (c.want === 'marks' && shown.length) {
                 const x = Math.min(...shown.map((r) => r.x)) - 40, y = Math.min(...shown.map((r) => r.y)) - 40, r = Math.max(...shown.map((s) => s.x + s.w)) + 40, b = Math.max(...shown.map((s) => s.y + s.h)) + 40;
                 if (y >= -40 && b <= innerHeight + 40) area = { x: Math.max(0, x), y: Math.max(0, y), w: Math.min(page.w, r) - Math.max(0, x), h: Math.min(innerHeight, b) - Math.max(0, y) };
@@ -306,10 +317,25 @@
         read: () => ({ page: D.page(allow.words), marks: [...marks.values()].filter((m) => m.el.isConnected).map((m) => ({ id: m.id, on: { ...D.element(m.el, allow.words, allow.els), ...(m.kind === 'box' ? { rect: undefined } : {}) } })) }),
         uncover: (c) => { const s = last.get(c.key); if (s) { const set = s.words ? allow.words : allow.els, v = s.words || s.el; if (c.on) set.add(v); else set.delete(v); } return { covers: secrets.map((x) => ({ key: x.key, kind: x.kind, near: x.near, covered: covered(x) })) }; },
         shot,
+        motion: (c) => {
+            if (!movement) throw new Error('Motion is unavailable on this page.');
+            try {
+                if (c.action === 'strip') {
+                    const m = marks.get(c.mark);
+                    if (!m || m.kind !== 'element' || !m.shown || m.lost || !m.el.isConnected) throw new Error('Choose one visible marked element.');
+                    return movement.beginStrip(m.el, 8);
+                }
+                if (c.action === 'frame') return movement.frame(c.index);
+                if (c.action === 'finish') return movement.endStrip();
+                return movement.command(c.action, c.value);
+            } catch (e) { resetMotion(); throw e; }
+        },
         bye: () => { end(); return {}; },
     };
     function end() {
         dead = true;
+        resetMotion();
+        removeEventListener('pagehide', resetMotion);
         if (shooting) shooting.stuck.forEach(restore);
         removeEventListener('keydown', keys, true); removeEventListener('keyup', keys, true);
         marks.forEach(erase); marks.clear(); host.remove();
@@ -325,7 +351,7 @@
             try { p.postMessage({ re: c.id, ...answer }); } catch { /* closed meanwhile */ }
         });
         // The panel closed: nothing of ours stays on the page.
-        p.onDisconnect.addListener(() => { if (port === p) { port = null; setTimeout(() => { if (!port && !dead) end(); }, 1500); } });
+        p.onDisconnect.addListener(() => { if (port === p) { port = null; resetMotion(); setTimeout(() => { if (!port && !dead) end(); }, 1500); } });
     }
     ext.runtime.onConnect.addListener(connect);
     settle();

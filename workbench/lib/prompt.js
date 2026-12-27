@@ -58,6 +58,10 @@
         const home = repositoryOf(note);
         if (named.length) facts.push(`- Styled in: ${named.slice(-3).reverse().map((r) => `\`${r.at.file}\`${home && r.at.repository === home.repository ? '' : ` of ${r.at.repository.split('/')[1]}`}, rule ${nameOf(r.selector, 120)}`).join('; ')}`);
         if (full && on.look) facts.push(`- How it looks: ${LOOK.filter(([k]) => on.look[k]).map(([k, l]) => `${l.toLowerCase()} ${code(on.look[k], 120)}`).join(', ')}`);
+        if (Array.isArray(on.motion) && on.motion.length) {
+            const ms = v => Number.isFinite(v) ? `${Math.round(v)} ms` : 'unknown';
+            facts.push(`- Motion: ${on.motion.slice(0, 8).map(a => `${nameOf(a.name, 80)}, duration ${ms(a.duration)}, delay ${ms(a.delay)}, easing ${nameOf(a.easing, 80)}`).join('; ')}`);
+        }
         for (const w of on.warnings || []) facts.push(`- Measured: ${code(w, 200)}`);
         if (full && (on.beside || []).length) facts.push(`- Beside it: ${on.beside.map((b) => `${b.side} ${nameOf(b.name, 80)}, ${px(b.gap)} px away`).join('; ')}`);
         if (full && (on.inside || []).length) facts.push(`- Inside the box: ${on.inside.slice(0, 8).map((x) => nameOf(x.name || x.selector, 80)).join(', ')}`);

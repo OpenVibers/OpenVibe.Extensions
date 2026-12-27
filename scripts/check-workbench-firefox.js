@@ -17,6 +17,7 @@ const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 const { build } = require('./pack');
+const motionFixture = require('./workbench-motion-fixture');
 
 const FIREFOX = process.env.FIREFOX || ['/usr/bin/firefox', '/usr/bin/firefox-esr'].find((p) => fs.existsSync(p));
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -44,7 +45,11 @@ async function marionette(port) {
 async function session(testAccess) {
     if (!FIREFOX) return { skipped: 'no Firefox installed (set FIREFOX)' };
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ov-workbench-ff-')), profile = path.join(tmp, 'profile'), uuid = crypto.randomUUID();
-    const server = http.createServer((req, res) => { const css = req.url.startsWith('/css/'); res.writeHead(200, { 'Content-Type': css ? 'text/css' : 'text/html' }); res.end(css ? CSS : PAGE); });
+    const server = http.createServer((req, res) => {
+        if (req.url === '/motion.css') { res.writeHead(200, { 'Content-Type': 'text/css' }); return res.end(motionFixture.CSS); }
+        if (req.url === '/motion') { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end(motionFixture.PAGE); }
+        const css = req.url.startsWith('/css/'); res.writeHead(200, { 'Content-Type': css ? 'text/css' : 'text/html' }); res.end(css ? CSS : PAGE);
+    });
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
     const free = await new Promise((r) => { const t = net.createServer().listen(0, '127.0.0.1', () => { const p = t.address().port; t.close(() => r(p)); }); });
     const { out } = build({ staff: true, target: 'firefox', outDir: tmp, testAccess });
@@ -118,7 +123,21 @@ async function session(testAccess) {
         const covers = await run('return [...document.querySelectorAll(".wb-covers li span")].map((s) => s.textContent)');
         expect(covers.some((c) => c.startsWith('Email')) && covers.some((c) => c.startsWith('Typed text')), `covered: ${covers}`);
         await at(pageTab); expect(await run('const h = document.querySelector("[popover]"); return h && h.shadowRoot === null && h.innerHTML === ""'), 'the page can look into the layer');
-        return { failures, covers };
+        await at(panelTab); await m.send('WebDriver:CloseWindow'); await at(pageTab);
+        const url = `http://127.0.0.1:${server.address().port}/motion`;
+        await m.send('WebDriver:Navigate', { url });
+        await until('the motion fixture', 'return typeof motionStatus === "function"');
+        const motionPanel = (await m.send('WebDriver:NewWindow', { type: 'window' })).handle;
+        await at(motionPanel); await openPage(`${base}?tab=0&own=1`);
+        const motionTab = await until('the motion tab', `return (await browser.tabs.query({ url: ${JSON.stringify(url)} }))[0]?.id`);
+        await openPage(`${base}?tab=${motionTab}&own=1`);
+        const motion = await motionFixture.exercise({
+            page: async expr => { await at(pageTab); return run('return (' + expr + ');'); },
+            panel: async expr => { await at(motionPanel); return run('return (' + expr + ');'); },
+            press: async ([x, y]) => { await at(pageTab); await act([{ type: 'pointerMove', x: Math.round(x), y: Math.round(y), duration: 50 }, { type: 'pointerDown', button: 0 }, { type: 'pointerUp', button: 0 }]); },
+            closePanel: async () => { await at(motionPanel); await m.send('WebDriver:CloseWindow'); await at(pageTab); }
+        });
+        return { failures, covers, motion };
     } finally {
         if (m) { await Promise.race([m.send('Marionette:Quit', { flags: ['eForceQuit'] }).catch(() => {}), pause(2000)]); m.close(); }
         proc.kill(); server.close(); await pause(400); fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 });
@@ -137,7 +156,7 @@ if (require.main === module) {
     main().then((r) => {
         if (r.skipped) { console.log(`workbench in Firefox: skipped (${r.skipped})`); return; }
         if (r.failures.length) { console.error(r.failures.join('\n')); process.exit(1); }
-        console.log(`workbench in Firefox: two marks, two pictures (${r.covers.length} things covered) and the prompt; and with nothing but the shortcut, a mark and a picture`);
+        console.log(`workbench in Firefox: two marks, two pictures (${r.covers.length} things covered) and the prompt; ${r.motion.frames} motion frames, redacted and restored; and with nothing but the shortcut, a mark and a picture`);
         process.exit(0);
     }).catch((e) => { console.error(e); process.exit(1); });
 }

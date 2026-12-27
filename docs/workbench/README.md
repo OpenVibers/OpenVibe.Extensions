@@ -26,6 +26,12 @@ Esc puts the tool down. Each mark has a number, its own words, and stays on its 
 
 ![What is marked](picture.webp)
 
+**Motion.** Open Motion to slow CSS and Web Animations to half, quarter or tenth speed; Stop and step forward or back by 16.7 ms.
+Pick one moving element and press *Strip of mark N* for eight time-labelled frames; private parts remain covered in every frame, and the prompt records animation timing.
+Restore (or close the fold or Workbench) to release the page; video, audio and script-drawn canvas motion are not controlled.
+
+![Eight frames of a synthetic moving box, with a private swatch covered](motion.webp)
+
 **Copy as a prompt.** *Full* has every measurement, *Short* the essentials. Paste it into Claude Code, Codex, ChatGPT or any
 other agent: it says which repository, which file and how to check. The list button at the top holds all your notes: tick
 several and copy them as one.

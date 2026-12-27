@@ -16,6 +16,7 @@ const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 const { build } = require('./pack');
+const motionFixture = require('./workbench-motion-fixture');
 
 const CHROME = process.env.CHROME || ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find((p) => fs.existsSync(p));
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -74,6 +75,8 @@ async function main() {
     if (!CHROME) return { skipped: 'no Chrome or Chromium installed (set CHROME)' };
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ov-workbench-')), shots = process.env.OV_SHOTS;
     const server = http.createServer((req, res) => {
+        if (req.url === '/motion.css') { res.writeHead(200, { 'Content-Type': 'text/css' }); return res.end(motionFixture.CSS); }
+        if (req.url === '/motion') { res.writeHead(200, { 'Content-Type': 'text/html', 'Content-Security-Policy': "default-src 'self'; script-src 'unsafe-inline'" }); return res.end(motionFixture.PAGE); }
         if (req.url.startsWith('/css/video.css')) { res.writeHead(200, { 'Content-Type': 'text/css' }); return res.end(CSS); }
         res.writeHead(200, { 'Content-Type': 'text/html', 'Content-Security-Policy': "default-src 'self'; script-src 'unsafe-inline'; frame-src *" });
         if (String(req.headers.host).startsWith('openvibe.email')) return res.end(MAILBOX);
@@ -237,6 +240,19 @@ async function main() {
         await browser.send('Target.closeTarget', { targetId: (await get('/json/list')).find((t) => t.url.includes('panel/panel.html')).id });
         await until('the page to be left alone', () => run(page, 'document.querySelectorAll("[popover]").length === 0'), 6000);
         expect(!bad.length, `the panel had errors: ${bad.join(' | ')}`);
+        const url = `http://127.0.0.1:${port}/motion`;
+        const motionPage = await attach((await browser.send('Target.createTarget', { url })).targetId);
+        await until('the motion fixture', () => run(motionPage, 'typeof motionStatus === "function"'));
+        const motionTab = await run(sw, `chrome.tabs.query({ url: ${JSON.stringify(url)} }).then(t => t[0].id)`);
+        const motionPanelId = (await browser.send('Target.createTarget', { url: `chrome-extension://${ext}/workbench/panel/panel.html?tab=${motionTab}&own=1`, newWindow: true, width: 420, height: 860 })).targetId;
+        const motionPanel = await attach(motionPanelId);
+        await run(sw, `chrome.tabs.update(${motionTab}, { active: true })`);
+        seen.motion = await motionFixture.exercise({
+            page: expr => run(motionPage, expr), panel: expr => run(motionPanel, expr),
+            press: async ([x, y]) => { for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await motionPage.send('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 }); },
+            closePanel: () => browser.send('Target.closeTarget', { targetId: motionPanelId }),
+            writePicture: process.env.OV_MOTION_SHOT ? data => fs.writeFileSync(process.env.OV_MOTION_SHOT, Buffer.from(data.split(',')[1], 'base64')) : undefined
+        });
         return { failures, seen };
     } finally {
         open.forEach((c) => { try { c.close(); } catch { /* closed */ } });
@@ -251,7 +267,7 @@ if (require.main === module) {
         if (r.skipped) { console.log(`workbench in Chrome: skipped (${r.skipped})`); return; }
         if (process.env.OV_PROMPT) console.log(r.seen.prompt);
         if (r.failures.length) { console.error(r.failures.join('\n')); process.exit(1); }
-        console.log(`workbench in Chrome: three marks, three pictures (${r.seen.covers.length} things covered) and the prompt; the page saw and heard nothing`);
+        console.log(`workbench in Chrome: three marks, three pictures (${r.seen.covers.length} things covered) and the prompt; the page saw and heard nothing; ${r.seen.motion.frames} motion frames, redacted and restored`);
         process.exit(0);
     }).catch((e) => { console.error(e); process.exit(1); });
 }
