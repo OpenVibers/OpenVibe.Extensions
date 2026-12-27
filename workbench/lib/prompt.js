@@ -18,6 +18,8 @@
 
     /** Something from the page, as code on one line. */
     const code = (v, max) => { const s = scrub.line(v, max || 160).replace(/`/g, "'"); return s ? '`' + s + '`' : ''; };
+    /** A name the page gives something (a class, an id, a rule): it can hold somebody's address too. */
+    const nameOf = (v, max) => code(scrub.text(v), max);
     /** Words from the page, as quoted lines. */
     const quote = (v, max) => scrub.line(v, max || 300).replace(/`/g, "'").replace(/(.{1,110})(?: |$)/g, '| $1\n').trimEnd().split('\n').map((l) => (l.startsWith('| ') ? l : `| ${l}`)).join('\n');
     /** The writer's own words: theirs to phrase, kept from looking like a heading of this prompt. */
@@ -44,21 +46,21 @@
     }
 
     function markLines(m, note, full) {
-        const on = m.on || {}, out = [`### ${m.n}. ${DRAWS[m.kind] ? DRAWS[m.kind][0].toUpperCase() + DRAWS[m.kind].slice(1) : 'A mark on'}: ${code(on.name || on.selector || 'the page', 120)}`];
+        const on = m.on || {}, out = [`### ${m.n}. ${DRAWS[m.kind] ? DRAWS[m.kind][0].toUpperCase() + DRAWS[m.kind].slice(1) : 'A mark on'}: ${nameOf(on.name || on.selector || 'the page', 120)}`];
         if (m.words && m.words.trim()) out.push(own(m.words));
         if (m.gone) out.push('(This part of the page was gone when the note was finished.)');
         const facts = [];
-        if (on.selector) facts.push(`- Find it: ${code(on.selector, 400)}`);
+        if (on.selector) facts.push(`- Find it: ${nameOf(on.selector, 400)}`);
         if (on.rect) facts.push(`- Where: ${px(on.rect.x)}, ${px(on.rect.y)} from the top left of the page, ${px(on.rect.width)} x ${px(on.rect.height)} px`);
         const files = (on.rules || []).map((r) => ({ ...r, at: r.asset && sites.fileOf(note.page && note.page.url, r.asset) }));
         const named = [];
         for (const r of files) if (r.at && !named.some((x) => x.at.file === r.at.file && x.at.repository === r.at.repository)) named.push(r);
         const home = repositoryOf(note);
-        if (named.length) facts.push(`- Styled in: ${named.slice(-3).reverse().map((r) => `\`${r.at.file}\`${home && r.at.repository === home.repository ? '' : ` of ${r.at.repository.split('/')[1]}`}, rule ${code(r.selector, 120)}`).join('; ')}`);
+        if (named.length) facts.push(`- Styled in: ${named.slice(-3).reverse().map((r) => `\`${r.at.file}\`${home && r.at.repository === home.repository ? '' : ` of ${r.at.repository.split('/')[1]}`}, rule ${nameOf(r.selector, 120)}`).join('; ')}`);
         if (full && on.look) facts.push(`- How it looks: ${LOOK.filter(([k]) => on.look[k]).map(([k, l]) => `${l.toLowerCase()} ${code(on.look[k], 120)}`).join(', ')}`);
         for (const w of on.warnings || []) facts.push(`- Measured: ${code(w, 200)}`);
-        if (full && (on.beside || []).length) facts.push(`- Beside it: ${on.beside.map((b) => `${b.side} ${code(b.name, 80)}, ${px(b.gap)} px away`).join('; ')}`);
-        if (full && (on.inside || []).length) facts.push(`- Inside the box: ${on.inside.slice(0, 8).map((x) => code(x.name || x.selector, 80)).join(', ')}`);
+        if (full && (on.beside || []).length) facts.push(`- Beside it: ${on.beside.map((b) => `${b.side} ${nameOf(b.name, 80)}, ${px(b.gap)} px away`).join('; ')}`);
+        if (full && (on.inside || []).length) facts.push(`- Inside the box: ${on.inside.slice(0, 8).map((x) => nameOf(x.name || x.selector, 80)).join(', ')}`);
         if (facts.length) out.push(facts.join('\n'));
         if (on.text) out.push(`Its words on the page:\n${quote(on.text, full ? 300 : 120)}`);
         return out.join('\n');

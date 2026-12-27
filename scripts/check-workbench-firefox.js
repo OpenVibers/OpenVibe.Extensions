@@ -52,7 +52,7 @@ async function session(testAccess) {
     fs.mkdirSync(profile);
     const prefs = { 'marionette.port': free, 'network.dns.forceResolve': '127.0.0.1', 'extensions.webextensions.uuids': JSON.stringify({ 'companion@openvibe.network': uuid }), 'dom.security.https_first': false, 'dom.security.https_only_mode': false, 'browser.shell.checkDefaultBrowser': false, 'datareporting.policy.dataSubmissionEnabled': false, 'app.update.enabled': false, 'browser.startup.homepage_override.mstone': 'ignore', 'extensions.autoDisableScopes': 0 };
     fs.writeFileSync(path.join(profile, 'user.js'), Object.entries(prefs).map(([k, v]) => `user_pref(${JSON.stringify(k)}, ${JSON.stringify(v)});`).join('\n'));
-    const proc = spawn(FIREFOX, ['-headless', '-marionette', '-remote-allow-system-access', '-no-remote', '-profile', profile], { stdio: 'ignore', env: { ...process.env, MOZ_HEADLESS: '1', HOME: tmp } });
+    const proc = spawn(FIREFOX, ['-headless', '-marionette', '-remote-allow-system-access', '-no-remote', '-profile', profile], { stdio: 'ignore', env: { ...process.env, MOZ_HEADLESS: '1', MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: '1', HOME: tmp } });
     const failures = [], expect = (ok, why) => { if (!ok) failures.push(why); };
     let m = null;
     try {

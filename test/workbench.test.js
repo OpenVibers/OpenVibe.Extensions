@@ -72,6 +72,9 @@ const API = 'https://openvibe.coupons';
         Array.from({ length: MAX_MARKS + 5 }, () => d.add('pin', {}));
         assert.strictEqual(d.note.marks.length, MAX_MARKS);
         assert.ok(create(PAGE).empty() && !d.empty());
+        const ref = create({ url: 'https://example.com/' });
+        ref.write('use', 'Build this for our menus');
+        assert.ok(!ref.empty(), 'a note that only says what to do with it is a note');
     });
 
     const noted = (over = {}) => {
@@ -91,6 +94,10 @@ const API = 'https://openvibe.coupons';
             assert.strictEqual((l.match(/`/g) || []).length % 2, 0, `an open quote: ${l}`);
         }
         assert.ok(!/[\u202a-\u202e]/.test(text));
+        const named = noted();
+        named.marks[0].on.rules = [{ selector: '[data-mail="ada@example.com"]', asset: 'https://openvibe.video/css/video.css' }];
+        named.marks[0].on.name = 'a[href="mailto:ada@example.com"]';
+        assert.ok(!prompt.make(named).includes('ada@example.com'), "an address in the page's own names is covered too");
         const short = prompt.make(noted(), { full: false });
         assert.ok(short.length < text.length * 0.9 && short.includes('.ovv-agent-overlay') && short.includes('How to check'), 'the short one still finds the place');
     });

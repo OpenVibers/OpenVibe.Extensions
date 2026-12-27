@@ -59,7 +59,7 @@
             undo() { const s = back.pop(); if (s) { s.undo(); forth.push(s); } return !!s; },
             redo() { const s = forth.pop(); if (s) { s.redo(); back.push(s); } return !!s; },
             write(field, value) { if (['text', 'want', 'use'].includes(field)) note[field] = String(value).slice(0, MAX_TEXT); },
-            empty() { return !note.text.trim() && !note.want.trim() && !note.marks.length && !note.pictures.length; },
+            empty() { return !note.text.trim() && !note.want.trim() && !note.use.trim() && !note.marks.length && !note.pictures.length; },
         };
     }
 
