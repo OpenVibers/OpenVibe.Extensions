@@ -41,4 +41,30 @@ function fixture() {
     const {m,el}=fixture(),d=note({url:'http://127.0.0.1/fixture'});
     d.add('element',{name:'div.box',motion:m.facts(el)});assert.match(prompt.make(d.note),/Motion:.*safe slide.*duration 2000 ms.*delay 0 ms.*easing.*safe linear/);
 }
-console.log('workbench motion: speeds, late animation, pause and step, strip geometry, restoration, and scrubbed prompt facts passed');
+// negative-delay-strip: a finite animation that starts half-way (delay −1000 ms, duration 2000 ms, end 1000 ms) is
+// sampled over the 1000 ms it can still show: eight evenly spaced times, each one the animation's actual time.
+{
+    const f=fixture(),el=f.target(),b=f.add(el,{currentTime:300});
+    b.effect.getComputedTiming=()=>({duration:2000,delay:-1000,easing:'linear',iterations:1,endTime:1000});
+    const p=f.m.beginStrip(el);
+    assert.deepEqual(p.times,[0,142.9,285.7,428.6,571.4,714.3,857.1,1000]);
+    const xs=[];
+    for (let i=0;i<p.times.length;i++) {const frame=f.m.frame(i);assert.equal(frame.time,p.times[i]);assert.equal(b.currentTime,p.times[i]);xs.push(el.getBoundingClientRect().left);}
+    assert.equal(new Set(xs).size,8);
+    for (let i=2;i<xs.length;i++) assert.ok(Math.abs((xs[i]-xs[i-1])-(xs[1]-xs[0]))<.01,'evenly spaced positions '+xs);
+    f.m.endStrip();assert.equal(b.currentTime,300);
+}
+// cancelled-animation-stops-strip: the page cancels the marked animation but keeps its element; the next frame (or the
+// crop for the picture) is refused instead of reviving it, and everything else returns to how it was.
+{
+    const f=fixture(),{m,a,el}=f,other=f.add(f.target());
+    m.command('speed',.5);
+    m.beginStrip(el);m.frame(0);
+    a.playState='idle';a.currentTime=null;
+    assert.throws(()=>m.crop(),/animation went away/);
+    assert.throws(()=>m.frame(1),/animation went away/);
+    assert.equal(a.playState,'idle');assert.equal(a.currentTime,null);
+    assert.equal(m.state().active,false);assert.equal(m.stripActive,false);
+    assert.equal(other.playbackRate,1);assert.equal(other.playState,'running');assert.equal(other.currentTime,400);
+}
+console.log('workbench motion: speeds, late animation, pause and step, strip geometry, negative delay, cancelled animation, restoration, and scrubbed prompt facts passed');

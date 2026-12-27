@@ -12,6 +12,17 @@
     const media = el => !el || ['VIDEO', 'AUDIO', 'IFRAME', 'CANVAS'].includes(el.tagName);
     const snapshot = a => ({ rate: a.playbackRate, time: a.currentTime, start: a.startTime, state: a.playState });
     const clamp = (v, a) => Math.max(0, Math.min(finite(timing(a).endTime) ? timing(a).endTime : Infinity, v));
+    /*
+     * The last time a strip of this animation should show: the end of the iteration visible from time 0. A negative
+     * delay starts part-way through, so the iteration ends sooner; a delay beyond one iteration lands in a later one.
+     * Never past endTime, where clamping would hold the picture while the label still moved on.
+     */
+    function reach(t) {
+        const d = finite(t.delay) ? t.delay : 0, dur = t.duration, n = finite(t.iterations) || t.iterations === Infinity ? t.iterations : 1;
+        const k = d + dur > 0 ? 1 : Math.floor(-d / dur) + 1;
+        const last = finite(t.endTime) ? t.endTime : Infinity;
+        return Math.min(last, d + k * dur - (k < n ? 0.1 : 0));
+    }
     function rate(a, v) {
         const t = a.currentTime;
         if (a.playbackRate !== v) { a.playbackRate = v; if (finite(t)) a.currentTime = t; }
@@ -116,28 +127,29 @@
                 throw new Error('Keep the whole moving mark in view for a strip.');
             return r;
         }
-        function seek(ms) {
+        // A cancelled animation keeps its connected element, but setting its time would revive it: refuse instead.
+        function held() {
             if (!strip || !active || href() !== address || !strip.el.isConnected) throw new Error('The marked page changed.');
             collect();
-            for (const a of strip.animations) {
-                if (!target(a) || !target(a).isConnected) throw new Error('The marked animation went away.');
-                a.currentTime = clamp(ms, a);
-            }
+            for (const a of strip.animations)
+                if (!records.has(a) || a.playState === 'idle' || !target(a) || !target(a).isConnected) throw new Error('The marked animation went away.');
+        }
+        function seek(ms) {
+            held();
+            for (const a of strip.animations) a.currentTime = clamp(ms, a);
             return rectOf(strip.el);
         }
         function beginStrip(el, count = 8) {
             if (strip || !el || media(el) || !el.isConnected || !Number.isInteger(count) || count < 8 || count > 12)
                 throw new Error('Choose one visible moving element, not a canvas, frame or media player.');
-            const selected = animations().filter(a => inside(a, el) && finite(timing(a).duration) && timing(a).duration > 0);
+            const selected = animations().filter(a => inside(a, el) && finite(timing(a).duration) && timing(a).duration > 0 && reach(timing(a)) > 0);
             if (!selected.length) throw new Error('No CSS or Web Animation on this mark; ' + NOTICE);
             const before = { active, speed, paused, times: new Map(animations().map(a => [a, snapshot(a)])) };
             try {
                 start(); paused = true;
                 for (const [a, old] of records) apply(a, old);
-                const end = Math.min(60000, Math.max(...selected.map(a => {
-                    const t = timing(a);
-                    return Math.max(0, t.delay || 0) + t.duration - (t.iterations > 1 ? 0.1 : 0);
-                })));
+                // Rounded down so that no label is later than the animation can show.
+                const end = Math.floor(Math.min(60000, Math.max(...selected.map(a => reach(timing(a))))) * 10) / 10;
                 const times = Array.from({ length: count }, (_, i) => Math.round(end * i / (count - 1) * 10) / 10);
                 strip = { el, before, animations: selected, times };
                 // Use one region for the entire run so a moving box visibly moves from frame to frame.
@@ -150,7 +162,7 @@
             } catch (e) { reset(); throw e; }
         }
         function crop() {
-            if (!strip || !active || !strip.el.isConnected || href() !== address) throw new Error('The marked page changed.');
+            held();
             const b = strip.rect;
             if (b.x < win.scrollX || b.y < win.scrollY || b.x + b.w > win.scrollX + win.innerWidth ||
                 b.y + b.h > win.scrollY + win.innerHeight) throw new Error('The marked area is no longer in view.');
