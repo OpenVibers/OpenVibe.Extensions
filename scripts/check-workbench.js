@@ -321,7 +321,7 @@ async function main() {
             const before = await run(prob, 'JSON.stringify([document.documentElement.scrollWidth,document.querySelector("#many").children.length])');
             const out = await run(sw, `chrome.scripting.executeScript({target:{tabId:${probTab}},func:()=>{const t=performance.now();const problems=OVWbProblems.find();return {problems,ms:performance.now()-t}}}).then(r=>r[0].result)`);
             const pairs = out.problems.map(x=>[x.kind,x.selector]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
-            const expected = [['cut-off','#cut'],['cut-off','#vertical'],['cut-off','#shadow-surface >>> #shadow-cut'],['too-wide','#too-wide'],...(width<700||coarse?[['too-small','#tiny']]:[])].sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
+            const expected = [['cut-off','#cut'],['cut-off','#vertical'],['cut-off','#shadow-surface >>> #shadow-cut'],['too-wide','#too-wide'],...(width===390?[['too-wide','#overflow-address']]:[]),...(width<700||coarse?[['too-small','#tiny']]:[])].sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
             expect(JSON.stringify(pairs)===JSON.stringify(expected), `${width}px ${coarse?'coarse':'fine'}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(pairs)}`);
             expect(out.ms < 500, `${width}px: 5000 elements took ${out.ms.toFixed(1)}ms`);
             expect(out.problems.every(x=>x.rect && x.rect.width>0 && x.rect.height>0 && typeof x.words==='string' && x.words.length>0), 'problem names and page rectangles are missing');
@@ -343,7 +343,7 @@ async function main() {
         expect(foundButton, 'Find problems is not present in the mounted panel');
         if (!foundButton) return { failures, seen };
         await run(pp, 'document.querySelector("#find-problems").click()');
-        await until('the diagnostic list', () => run(pp, 'document.querySelectorAll(".wb-problem").length===5')).catch(async (e) => { throw new Error(`${e.message}: ${await run(pp, 'document.body.innerText.slice(0, 600)')}`); });
+        await until('the diagnostic list', () => run(pp, 'document.querySelectorAll(".wb-problem").length===6')).catch(async (e) => { throw new Error(`${e.message}: ${await run(pp, 'document.body.innerText.slice(0, 600)')}`); });
         await run(pp, 'document.querySelector(".wb-problem .wb-problem-show").click()');
         await pause(250);
         expect(await run(pp, 'document.querySelectorAll("[data-mark]").length')===0, 'show alone made a permanent mark');
@@ -354,7 +354,7 @@ async function main() {
         await until('who marked the problem before', () => shared.asked.filter((a) => a === 'POST /same').length > sameBefore, 4000).catch(() => expect(false, 'a problem marked was not looked up at Codes like any other mark'));
         expect(await run(pp, 'document.querySelector("[data-mark] textarea").value.length>0'), 'the diagnostic words did not go into the mark');
         await run(pp, 'document.querySelector("#mark-problems").click()');
-        await until('all diagnostic marks', () => run(pp, 'document.querySelectorAll("[data-mark]").length===5'));
+        await until('all diagnostic marks', () => run(pp, 'document.querySelectorAll("[data-mark]").length===6'));
         expect(await run(pp, 'document.querySelectorAll(".wb-problem-mark:not(:disabled)").length')===0, 'already marked problems can be added twice');
         if (shots) {
             fs.mkdirSync(shots,{recursive:true});
@@ -407,9 +407,15 @@ async function problemsOnly() {
                 const t=performance.now(),problems=OVWbProblems.find(),ms=performance.now()-t;
                 return {problems,ms,before,after:[document.documentElement.scrollWidth,document.querySelector('#many').children.length,document.body.childElementCount]};})()`);
             const pairs=v.problems.map(x=>[x.kind,x.selector]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
-            const expected=[['cut-off','#cut'],['cut-off','#vertical'],['cut-off','#shadow-surface >>> #shadow-cut'],['too-wide','#too-wide'],...(width<700||coarse?[['too-small','#tiny']]:[])].sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
-            console.log(`workbench problems: ${width}px ${coarse?'coarse':'fine'}, ${pairs.length} findings, ${v.ms.toFixed(1)}ms: ${JSON.stringify(pairs)}`);
+            const expected=[['cut-off','#cut'],['cut-off','#vertical'],['cut-off','#shadow-surface >>> #shadow-cut'],['too-wide','#too-wide'],...(width===390?[['too-wide','#overflow-address']]:[]),...(width<700||coarse?[['too-small','#tiny']]:[])].sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
+            const address=await run(page,`(() => {const el=document.querySelector('#overflow-address'), range=document.createRange();range.selectNodeContents(el);return {box:el.getBoundingClientRect().right,text:range.getBoundingClientRect().right,viewport:document.documentElement.clientWidth,page:document.documentElement.scrollWidth};})()`);
+            if(width===390) {
+                assert.ok(address.box <= address.viewport && address.text - address.viewport >= 245 && address.text - address.viewport <= 275, 'the paragraph fits but the address extends about 260px beyond the screen: '+JSON.stringify(address));
+                assert.ok(address.page >= Math.round(address.text), 'the address makes the document wider');
+            }
+            console.log(`workbench problems: ${width}px ${coarse?'coarse':'fine'}, ${pairs.length} findings, ${v.ms.toFixed(1)}ms: ${JSON.stringify(pairs)}; address ${JSON.stringify(address)}`);
             assert.deepEqual(pairs,expected);
+            if(width===390) assert.ok(v.problems.find(p=>p.selector==='#overflow-address').words.includes(`${Math.round(address.text-address.viewport)} px`), 'report the real text overflow, not the paragraph width');
             assert.ok(v.ms<500,`5000 elements took ${v.ms.toFixed(1)}ms`);
             assert.deepEqual(v.before,v.after,'diagnosis changed the page');
             assert.ok(v.problems.every(x=>x.rect&&x.rect.width>0&&x.rect.height>0&&x.words.length>0));
@@ -429,7 +435,7 @@ async function problemsOnly() {
             const marks=[];for(const [i,x] of r.problems.entries()){const a=await layoutPort.ask('problemMark',{kind:x.kind,selector:x.selector});if(a.ok)marks.push({id:a.mark.id,n:i+1,words:a.words,selector:a.mark.on.selector});}
             await layoutPort.ask('set',{marks});return {ok:r.ok,show:show.ok,before,marks};})()`);
         assert.equal(actual.ok,true);assert.equal(actual.show,true);assert.equal(actual.before,0,'preview created no mark');
-        assert.equal(actual.marks.length,5);assert.equal(actual.marks.every(m=>m.words.includes('px')&&m.selector),true);
+        assert.equal(actual.marks.length,6);assert.equal(actual.marks.every(m=>m.words.includes('px')&&m.selector),true);
         if(shots){fs.mkdirSync(shots,{recursive:true});await run(page,'scrollTo(0,0)');await pause(300);fs.writeFileSync(path.join(shots,'problems-page.png'),Buffer.from((await page.send('Page.captureScreenshot',{format:'png'})).data,'base64'));}
         await run(page,'layoutPort.ask("bye")');
 
@@ -448,7 +454,7 @@ async function problemsOnly() {
             add:(m,words)=>{const mark={id:m.id,words};note.marks.push(mark);return mark}}));draw();
         })()`);
         await run(pp,'document.querySelector("#find-problems").click()');
-        await until('diagnostic list',()=>run(pp,'document.querySelectorAll(".wb-problem").length===5'));
+        await until('diagnostic list',()=>run(pp,'document.querySelectorAll(".wb-problem").length===6'));
         await run(pp,'document.querySelector(".wb-problem-show").click()');
         assert.equal(await run(pp,'fixture.note.marks.length'),0,'preview is not a mark');
         assert.equal(await run(pp,'fixture.calls.at(-1).what'),'problemShow');

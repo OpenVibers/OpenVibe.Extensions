@@ -1,5 +1,6 @@
 'use strict';
 // Inert layout fixture; no accounts, data, network calls or permissions.
+const ADDRESS = 'https://example.invalid/' + 'a'.repeat(79);
 const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Layout examples</title>
 <style>
 *{box-sizing:border-box}body{margin:0;padding:16px;font:16px/1.35 system-ui;color:#182334;background:#f4f5f8}
@@ -13,6 +14,7 @@ h1{font-size:22px;margin:0 0 12px}.examples{display:grid;grid-template-columns:m
 #cover-box{position:relative;display:inline-grid;place-items:center;width:50px;height:50px}#cover-box i{position:absolute;inset:0;background:#a8b2bf}
 #hidden-button{visibility:hidden}#pad-label{display:inline-flex;align-items:center;justify-content:center;min-width:52px;min-height:48px;background:#dbe4f0}#pad-label input{width:16px;height:16px}
 #sentence{margin:0}#scroller{width:240px;overflow-x:auto;height:42px}#table-wide{width:540px;height:30px;background:#dce5f9}
+#address-wrap{min-width:0}.address{width:100%;margin:0;font:10px/16px monospace;letter-spacing:.02px;white-space:nowrap;overflow:visible}
 #left-decor{position:absolute;left:-40px;width:20px;height:12px;background:orange}#wide-parent{width:100%;display:block}#too-wide{width:calc(100vw + 120px);height:32px;background:#f5cfce}#wide-child{width:100%;height:100%}
 #shadow-surface{display:block;width:170px}
 #many{display:flex;flex-wrap:wrap;gap:1px;width:min(100%,320px);min-height:0}#many span{display:inline-block;width:7px;height:4px;background:#e1e5ec}
@@ -22,7 +24,8 @@ h1{font-size:22px;margin:0 0 12px}.examples{display:grid;grid-template-columns:m
 <div class="row"><div class="marquee" id="marquee" role="marquee"><span>Moving ticker content</span></div><div id="decor">Okay</div></div>
 <div class="row"><button id="tiny">+</button><button id="big-hit">+</button><label id="pad-label"><input id="small-field" type="checkbox"></label><span id="cover-box"><button id="covered">+</button><i></i></span><button id="hidden-button">+</button></div>
 <p id="sentence">A link <a id="inline-link" href="#sentence">in a sentence</a> and <span><a id="nested-link" href="#sentence">another</a></span> are not buttons.</p>
-<div id="scroller"><div id="table-wide">A wide table inside its own scroller</div></div>
+<div id="scroller"><div id="table-wide">A wide table inside its own scroller</div><p id="scrolled-address" class="address">${ADDRESS}</p></div>
+<div id="address-wrap"><p id="overflow-address" class="address">${ADDRESS}</p></div>
 <i id="left-decor"></i><div id="wide-parent"><div id="too-wide"><div id="wide-child">Too wide for the page</div></div></div>
 <div id="shadow-surface"></div><div id="many"></div></section>
 <script>

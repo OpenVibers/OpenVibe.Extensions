@@ -61,6 +61,23 @@
         return loss>1 ? loss : 0;
     }
 
+    // A box can fit the page while its own unbroken text paints outside it. Use only direct text ranges:
+    // a wrapping parent's scrollWidth also includes children, but the child that owns the text gets the mark.
+    function textOutside(el,m,clip,wide,rtl) {
+        if(m.s.overflowX!=='visible'||!m.cw||m.sw<=m.cw+1||el.matches('input,textarea,select'))return 0;
+        const range=document.createRange();
+        let by=0;
+        for(const node of el.childNodes) {
+            if(!textNode(node))continue;
+            range.selectNodeContents(node);
+            for(const q of range.getClientRects()) {
+                const shown=overlap(q,clip); // a parent's own scroller or clipped area is not page overflow
+                if(area(shown))by=Math.max(by,rtl ? -shown.left-scrollX : shown.right+scrollX-wide);
+            }
+        }
+        return by;
+    }
+
     const hits = (el,x,y,labels=[]) => {
         const at=D.at(x,y,D.ours);
         return containing(el,at)||labels.some(l=>containing(l,at));
@@ -113,8 +130,9 @@
                     const lost=textLoss(el,m,cx,cy);
                     if(lost)add(el,m,'cut-off',`Text is cut off by about ${Math.round(lost)} px inside its own box.`,lost+30);
                 }
-                if(overPage&&!isFixed&&!isMoving&&m.outside>1) {
-                    const by=Math.max(rtl ? -visible.left-scrollX : visible.right+scrollX-wide,0);
+                if(overPage&&!isFixed&&!isMoving) {
+                    const boxBy=m.outside>1 ? Math.max(rtl ? -visible.left-scrollX : visible.right+scrollX-wide,0) : 0;
+                    const by=Math.max(boxBy,textOutside(el,m,clip,wide,rtl));
                     if(by>1&&(!area(screen)||hitAny(el,screen)))outside.push({el,m,by,order:order++});
                 }
                 if(touch&&m.target&&area(screen)&&finger(el,m,visible,view))add(el,m,'too-small',
