@@ -4,7 +4,7 @@
  * written while it was on its way, later when it could not, never after it was deleted, never for another account.
  */
 const assert = require('assert');
-const { create, unsent, outgoing } = require('../workbench/lib/sync');
+const { create, unsent, lost, outgoing } = require('../workbench/lib/sync');
 const { check, done } = require('./helpers/harness');
 
 function world() {
@@ -14,7 +14,7 @@ function world() {
         addPicture: async (id, pic) => { sent.push(['picture', id, pic]); if (w.fail) throw w.fail; },
         remove: async (id) => { sent.push(['remove', id]); },
     };
-    w.sync = create({ cloud, get: async (id) => notes.get(id), all: async () => [...notes.values()], patch: async (id, fn) => fn(notes.get(id)), picture: async (id) => ({ id }), wait: (fn) => { w.waiting = fn; } });
+    w.sync = create({ cloud, get: async (id) => notes.get(id), all: async () => [...notes.values()], patch: async (id, fn) => fn(notes.get(id)), picture: async (id) => (w.missing && w.missing.has(id) ? undefined : { id }), wait: (fn) => { w.waiting = fn; } });
     w.add = (id, more) => { notes.set(id, { id, text: 'a', want: '', use: '', page: { url: 'https://openvibe.live/' }, marks: [], pictures: [], edit: 1, ...more }); return notes.get(id); };
     return w;
 }
@@ -24,7 +24,7 @@ async function until(what, fn) { for (let i = 0; i < 200; i++) { if (await fn())
 
 /** Codes as far as keeping goes: what it has, and every answer held until the test lets it go. */
 function codes() {
-    const c = { notes: new Map(), held: [], asked: [], hold: false };
+    const c = { notes: new Map(), comments: new Map(), held: [], asked: [], hold: false };
     const later = (what) => (c.hold === true || c.hold === what ? new Promise((r) => c.held.push(r)) : null);
     c.api = {
         account: async () => c.account || null,
@@ -33,18 +33,21 @@ function codes() {
         addPicture: async (id, pic) => { c.asked.push(['picture', id, pic]); await later('picture'); c.notes.get(id).pictures.add(pic); },
         remove: async (id) => { c.asked.push(['remove', id]); if (!c.notes.delete(id)) throw err('refused', { status: 404 }); },
         removePicture: async (id, pic) => { c.asked.push(['removePicture', id, pic]); if (!c.notes.has(id)) throw err('refused', { status: 404 }); c.notes.get(id).pictures.delete(pic); },
+        comment: async (id, text) => { c.asked.push(['comment', id, text]); await later('comment'); c.comments.set(id, [...(c.comments.get(id) || []), { author: { name: 'Ada' }, at: '2026-12-26T20:00:00.000Z', text }]); return {}; },
+        read: async (id) => ({ id, status: 'open', comments: c.comments.get(id) || [] }),
     };
     c.go = () => { while (c.held.length) c.held.shift()(); };
     return c;
 }
 /** The panel's shared side (workbench/panel/shared.js) on a stand-in for Codes and for this device's keeping. */
-function panel(c, kept) {
+function panel(c, kept, missing = new Set()) {
     const root = { OVPlatform: { createPlatform: () => ({}) }, OVConfig: {}, OVAuth: { createAuth: () => ({}) }, OVWbCloud: { create: () => c.api }, OVWbSync: require('../workbench/lib/sync'), fetch: () => { throw new Error('nothing is asked here but the stand-in'); } };
     globalThis.self = root; delete require.cache[require.resolve('../workbench/panel/shared.js')]; require('../workbench/panel/shared.js');
     const h = (tag, attrs, ...kids) => ({ tag, attrs, kids: kids.flat(Infinity) });
-    const keep = { get: async (id) => kept.get(id), list: async () => [...kept.values()], put: async (n) => { kept.set(n.id, n); }, picture: async (id) => ({ id }) };
+    const keep = { get: async (id) => kept.get(id), list: async () => [...kept.values()], put: async (n) => { kept.set(n.id, n); }, picture: async (id) => (missing.has(id) ? undefined : { id }) };
     return root.OVWbShared.create({ ext: {}, h, icon: () => null, iconButton: () => null, plural: (n, one) => `${n} ${one}`, say: () => {}, draw: () => {}, keep, live: () => null, openOwn: async () => {} });
 }
+const find = (v, ok) => { if (!v || typeof v !== 'object') return null; if (Array.isArray(v)) { for (const x of v) { const f = find(x, ok); if (f) return f; } return null; } return ok(v) ? v : find(v.kids, ok); };
 const words = (v) => (v == null || typeof v !== 'object' ? (v == null || v === false ? '' : String(v)) : Array.isArray(v) ? v.map(words).join('') : words(v.kids));
 const note = (id, more) => ({ id, at: '2026-12-26T20:00:00.000Z', text: 'a', want: '', use: '', page: { url: 'https://openvibe.live/' }, marks: [], pictures: [], edit: 1, ...more });
 
@@ -142,6 +145,50 @@ const note = (id, more) => ({ id, at: '2026-12-26T20:00:00.000Z', text: 'a', wan
         await assert.rejects(cloud.addPicture('a', 'p1', 'x', new Blob(['x'], { type: 'image/webp' }), 'usr_ada'), (e) => e.code === 'other_account');
         assert.strictEqual(asked, 0);
         now = token('usr_ada'); await cloud.save('a', {}, undefined, 'usr_ada'); assert.strictEqual(asked, 1);
+    });
+
+    // An answer that comes late: what was typed meanwhile is not lost, and what is on its way is not sent twice.
+    await check('a comment typed while the first one is on its way stays in the field when the first answer comes', async () => {
+        const c = codes(), own = note('a', { revision: 1, sentEdit: 1, by: 'usr_ada' }), shared = panel(c, new Map([['a', own]]));
+        c.account = 'usr_ada'; await shared.connect();
+        const field = () => find(shared.under(own), (x) => x.tag === 'textarea'), knob = () => find(shared.under(own), (x) => x.tag === 'button' && /Comment|Sending/.test(words(x)));
+        const type = (t) => field().attrs.oninput({ target: { value: t } }), press = () => knob().attrs.onclick({ currentTarget: {} });
+        c.hold = 'comment'; type('first'); const first = press();
+        await until('the first comment is on its way', () => c.held.length === 1);
+        const twice = press();   // the panel was drawn again meanwhile: a new button under the same hands
+        type('second');
+        c.hold = false; c.go(); await first; await twice;
+        assert.deepStrictEqual(c.asked.filter((x) => x[0] === 'comment'), [['comment', 'a', 'first']], 'the comment went out twice');
+        assert.strictEqual(field().attrs.value, 'second', 'the newer words were cleared by the first answer');
+        assert.ok(/first/.test(words(shared.under(own))) && !knob().attrs.disabled);
+    });
+
+    // An error or an absence read as "done": a picture that is not on this device never arrived anywhere.
+    await check('a picture gone from this device is not marked as sent, and goes out when it is found again', async () => {
+        const w = world(); w.missing = new Set(['p1']);
+        const n = w.add('a', { pictures: [{ id: 'p1', name: 'x' }, { id: 'p2', name: 'y' }] });
+        await w.sync.push('a');
+        assert.deepStrictEqual(w.sent.filter((s) => s[0] === 'picture').map((s) => s[2]), ['p2']);
+        assert.ok(!n.pictures[0].sent, 'a picture that was never uploaded is marked as sent');
+        assert.deepStrictEqual(lost(n).map((p) => p.id), ['p1']); assert.ok(!unsent(n), 'it waits forever for a picture that is not there');
+        w.missing.clear(); n.edit++; await w.sync.push('a');
+        assert.ok(n.pictures[0].sent && !n.pictures[0].lost && !lost(n).length);
+        const c = codes(), m = note('b', { pictures: [{ id: 'p1', name: 'x' }] }), shared = panel(c, new Map([['b', m]]), new Set(['p1']));
+        await shared.connect();
+        assert.ok(!c.asked.some((x) => x[0] === 'picture'), 'a missing picture was asked of Codes');
+        const said = words(shared.line(m)); assert.ok(/not 1 picture/.test(said) && !/^The staff can see it\.$/.test(said), said);
+    });
+
+    // An answer lost on the first save: Codes may have it for this account, so it is this account's for good.
+    await check('a first save whose answer was lost keeps its writer, and does not go out for the next account', async () => {
+        const c = codes(); c.account = 'usr_ada'; c.lose = true;
+        const kept = new Map([['a', note('a')]]), shared = panel(c, kept);
+        await shared.connect();
+        assert.ok(c.notes.has('a') && !kept.get('a').revision, 'the stand-in kept it and the answer was lost');
+        assert.strictEqual(kept.get('a').by, 'usr_ada', 'the writer was not kept when the answer was lost');
+        c.account = 'usr_bob'; await shared.connect();
+        assert.deepStrictEqual(c.asked.filter((x) => x[0] === 'save'), [['save', 'a', 'usr_ada']], "Ada's note went out as Bob's");
+        assert.ok(/another account/.test(words(shared.line(kept.get('a')))));
     });
 
     // An answer that is not one of the known troubles is said, not taken for "still asking".

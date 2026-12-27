@@ -87,7 +87,10 @@
                 if (note.conflict) return h('p', { class: 'wb-where is-warn' }, 'Changed somewhere else meanwhile. ', button('Send mine', async () => { try { const s = await cloud.read(note.id); await patch(note.id, (x) => { x.revision = s.revision; delete x.conflict; x.edit = (x.edit || 0) + 1; }); await sync.push(note.id); say('Yours is the one everybody sees now.'); } catch (e) { trouble(e); } }));
                 if (state === 'in' && note.edit === undefined) return h('p', { class: 'wb-where' }, 'Kept on this device from before notes were shared. It goes out once you change it.');
                 if (state === 'in' && note.by && account && note.by !== account) return h('p', { class: 'wb-where' }, 'Written while another account was signed in, so it stays on this device.');
-                if (state === 'in') return h('p', { class: 'wb-where' }, root.OVWbSync.unsent(note) ? 'Going out to the staff…' : 'The staff can see it.');
+                if (state === 'in' && root.OVWbSync.unsent(note)) return h('p', { class: 'wb-where' }, 'Going out to the staff…');
+                const gone = root.OVWbSync.lost(note).length;
+                if (state === 'in' && gone) return h('p', { class: 'wb-where is-warn' }, `The staff can see it, but not ${plural(gone, 'picture')}: ${gone > 1 ? 'they were' : 'it was'} gone from this device before ${gone > 1 ? 'they' : 'it'} went out.`);
+                if (state === 'in') return h('p', { class: 'wb-where' }, 'The staff can see it.');
                 if (state === 'signed_out') return h('p', { class: 'wb-where' }, 'Only on this device. ', button('Sign in to share', signIn));
                 return h('p', { class: 'wb-where' }, state === 'asking' ? 'Kept on this device.' : why);
             }
@@ -120,18 +123,26 @@
             async function refresh(id) { const n = await cloud.read(id); seen.set(id, n); if (opened && opened.id === id) opened = n; draw(); return n; }
 
             const written = new Map();   // note id → a comment not sent yet: the panel is drawn again under a person's hands
+            const sending = new Set();   // note id → a comment on its way: one at a time, so a redrawn button does not send it twice
             /** What was said about a note, and a field to say something. */
             function talk(n) {
                 const comments = (seen.get(n.id) || n).comments || [];
-                const send = async (e) => {
-                    const text = (written.get(n.id) || '').trim();
+                const send = async () => {
+                    if (sending.has(n.id)) return;
+                    const draft = written.get(n.id) || '', text = draft.trim();
                     if (!text) { document.getElementById('comment').focus(); return; }
-                    e.currentTarget.disabled = true;
-                    try { await cloud.comment(n.id, text); written.delete(n.id); await refresh(n.id); } catch (err) { trouble(err); draw(); }
+                    sending.add(n.id); draw();
+                    try {
+                        await cloud.comment(n.id, text);
+                        // Only what was sent is cleared: words typed while it was on its way stay in the field.
+                        if (written.get(n.id) === draft) written.delete(n.id);
+                    } catch (err) { sending.delete(n.id); trouble(err); draw(); return; }
+                    sending.delete(n.id);
+                    try { await refresh(n.id); } catch (err) { trouble(err); draw(); }
                 };
                 return h('section', { class: 'wb-field' }, h('h3', { class: 'wb-title' }, 'Comments'),
                     comments.length ? h('ul', { class: 'wb-talk' }, comments.map((c) => h('li', {}, h('b', {}, c.author.name), ' ', h('small', {}, when(c.at)), h('p', { class: 'wb-said' }, c.text)))) : null,
-                    h('div', { class: 'wb-say-it' }, h('textarea', { id: 'comment', rows: 2, 'aria-label': 'Your comment', placeholder: 'Say something about it', value: written.get(n.id) || '', oninput: (e) => { written.set(n.id, e.target.value); } }), button('Comment', send)));
+                    h('div', { class: 'wb-say-it' }, h('textarea', { id: 'comment', rows: 2, 'aria-label': 'Your comment', placeholder: 'Say something about it', value: written.get(n.id) || '', oninput: (e) => { written.set(n.id, e.target.value); } }), button(sending.has(n.id) ? 'Sending…' : 'Comment', send, { disabled: sending.has(n.id) })));
             }
             /** Under one's own note, once it is out: its comments and its end. */
             function under(note) {

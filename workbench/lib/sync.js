@@ -5,10 +5,12 @@
  *
  *   OVWbSync.create({ cloud, get, all, patch, picture, wait }) → { push(id), later(id), all(), remove(id), removePicture(id, pic) }
  *     get(id) → the note as it is now · all() → every note · patch(id, fn) changes it where it lives · picture(id) → a Blob
- *   OVWbSync.unsent(note)  → is there something of it that nobody else has?
+ *   OVWbSync.unsent(note)  → is there something of it that nobody else has (and that can still go out)?
+ *   OVWbSync.lost(note)    → its pictures that are gone from this device before they went out (marked `lost`, never `sent`)
  *
  * A note kept before notes went out (it has no count of edits) stays on this device until it is changed. A note belongs
- * to the account it was written or first sent for (`by`) and goes out for no other. Deleted here, nothing more of it goes
+ * to the account it was written or first sent for (`by`, kept before the first request leaves, so a lost answer does not
+ * leave it unbound) and goes out for no other. Deleted here, nothing more of it goes
  * out, and what is on its way is let arrive and then deleted at Codes too.
  */
 (function (root, factory) {
@@ -17,7 +19,9 @@
     else root.OVWbSync = api;
 })(typeof self !== 'undefined' ? self : this, function () {
     'use strict';
-    const unsent = (n) => !n.foreign && n.edit !== undefined && (!n.revision || n.edit !== n.sentEdit || (n.pictures || []).some((p) => !p.sent));
+    const unsent = (n) => !n.foreign && n.edit !== undefined && (!n.revision || n.edit !== n.sentEdit || (n.pictures || []).some((p) => !p.sent && !p.lost));
+    /** Pictures of the note that are no longer on this device and never arrived at Codes: nobody else can see them. */
+    const lost = (n) => (n.pictures || []).filter((p) => p.lost && !p.sent);
     /** What Codes keeps of a note: the note, not this device's bookkeeping. */
     const outgoing = (n) => ({ at: n.at, text: n.text, want: n.want, use: n.use, page: n.page, marks: n.marks });
     const missing = (e) => e && e.code === 'refused' && e.status === 404;
@@ -39,20 +43,23 @@
             const by = n.by || as || undefined;
             if (!n.revision || n.edit !== n.sentEdit) {
                 const edit = n.edit;
-                if (!n.revision && !n.out) await patch(id, (x) => { x.out = true; });   // asked once: Codes may have it even if no answer came
-                if (!await still(id)) return 'nothing';
+                // Asked once: Codes may have it even if no answer came, so the writer is kept before the request leaves.
+                if ((!n.revision && !n.out) || (by && !n.by)) await patch(id, (x) => { if (!x.revision) x.out = true; if (by && !x.by) x.by = by; });
+                const now = await still(id);
+                if (!now || (now.by && now.by !== by)) return 'nothing';
                 const r = await cloud.save(id, outgoing(n), n.revision, by);
-                await patch(id, (x) => { x.revision = r.revision; x.sentEdit = edit; if (by) x.by = by; delete x.conflict; });
+                await patch(id, (x) => { x.revision = r.revision; x.sentEdit = edit; delete x.conflict; });
             }
             for (const p of n.pictures || []) {
                 if (p.sent || !await still(id, p.id)) continue;
                 const blob = await picture(p.id);
-                if (blob) {
-                    await patch(id, (x) => { const y = (x.pictures || []).find((q) => q.id === p.id); if (y) y.out = true; });
-                    if (!await still(id, p.id)) continue;
-                    await cloud.addPicture(id, p.id, p.name, blob, by);
-                }
-                await patch(id, (x) => { const y = (x.pictures || []).find((q) => q.id === p.id); if (y) y.sent = true; });
+                const pic = (fn) => patch(id, (x) => { const y = (x.pictures || []).find((q) => q.id === p.id); if (y) fn(y); });
+                // Gone from this device before it went out: nothing arrived, so it is not "sent"; found again, it goes out.
+                if (!blob) { if (!p.lost) await pic((y) => { y.lost = true; }); continue; }
+                await pic((y) => { y.out = true; delete y.lost; });
+                if (!await still(id, p.id)) continue;
+                await cloud.addPicture(id, p.id, p.name, blob, by);
+                await pic((y) => { y.sent = true; });
             }
             return 'sent';
         }
@@ -94,5 +101,5 @@
         }
         return { push, later, all: everything, remove, removePicture };
     }
-    return { create, unsent, outgoing };
+    return { create, unsent, lost, outgoing };
 });
