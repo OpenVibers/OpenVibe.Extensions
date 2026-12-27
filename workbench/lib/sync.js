@@ -7,10 +7,13 @@
  *     get(id) → the note as it is now · all() → every note · patch(id, fn) changes it where it lives · picture(id) → a Blob
  *   OVWbSync.unsent(note)  → is there something of it that nobody else has (and that can still go out)?
  *   OVWbSync.lost(note)    → its pictures that are gone from this device before they went out (marked `lost`, never `sent`)
+ *   OVWbSync.unconfirmed(note) → its pictures that were on their way, with no answer, when they went from this device:
+ *                            Codes may or may not have them, so nobody can say either way
  *
  * A note kept before notes went out (it has no count of edits) stays on this device until it is changed. A note belongs
  * to the account it was written or first sent for (`by`, kept before the first request leaves, so a lost answer does not
- * leave it unbound) and goes out for no other. Deleted here, nothing more of it goes
+ * leave it unbound) and goes out for no other; while nobody can say which account is signed in, a note that has no writer
+ * yet does not go out at all (`unbound`). Deleted here, nothing more of it goes
  * out, and what is on its way is let arrive and then deleted at Codes too.
  */
 (function (root, factory) {
@@ -21,7 +24,9 @@
     'use strict';
     const unsent = (n) => !n.foreign && n.edit !== undefined && (!n.revision || n.edit !== n.sentEdit || (n.pictures || []).some((p) => !p.sent && !p.lost));
     /** Pictures of the note that are no longer on this device and never arrived at Codes: nobody else can see them. */
-    const lost = (n) => (n.pictures || []).filter((p) => p.lost && !p.sent);
+    const lost = (n) => (n.pictures || []).filter((p) => p.lost && !p.sent && !p.out);
+    /** Pictures that were asked of Codes once, whose answer never came, and that are gone from this device since. */
+    const unconfirmed = (n) => (n.pictures || []).filter((p) => p.lost && !p.sent && p.out);
     /** What Codes keeps of a note: the note, not this device's bookkeeping. */
     const outgoing = (n) => ({ at: n.at, text: n.text, want: n.want, use: n.use, page: n.page, marks: n.marks });
     const missing = (e) => e && e.code === 'refused' && e.status === 404;
@@ -41,6 +46,8 @@
             const as = await account();
             if (n.by && as && n.by !== as) return 'nothing';   // written for another account: it waits here for its writer
             const by = n.by || as || undefined;
+            // No writer yet and no verified account to bind it to: nothing leaves, or Codes keeps it for nobody in particular.
+            if (!by) return 'unbound';
             if (!n.revision || n.edit !== n.sentEdit) {
                 const edit = n.edit;
                 // Asked once: Codes may have it even if no answer came, so the writer is kept before the request leaves.
@@ -101,5 +108,5 @@
         }
         return { push, later, all: everything, remove, removePicture };
     }
-    return { create, unsent, lost, outgoing };
+    return { create, unsent, lost, unconfirmed, outgoing };
 });

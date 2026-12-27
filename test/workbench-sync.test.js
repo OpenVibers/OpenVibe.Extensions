@@ -4,13 +4,14 @@
  * written while it was on its way, later when it could not, never after it was deleted, never for another account.
  */
 const assert = require('assert');
-const { create, unsent, lost, outgoing } = require('../workbench/lib/sync');
+const { create, unsent, lost, unconfirmed, outgoing } = require('../workbench/lib/sync');
 const { check, done } = require('./helpers/harness');
 
 function world() {
-    const notes = new Map(), sent = [], w = { notes, sent, fail: null, during: null };
+    const notes = new Map(), sent = [], w = { notes, sent, as: [], account: 'usr_ada', fail: null, during: null };
     const cloud = {
-        save: async (id, note, revision) => { sent.push(['save', id, note.text, revision]); if (w.during) await w.during(); if (w.fail) throw w.fail; return { id, revision: (revision || 0) + 1 }; },
+        account: async () => w.account,
+        save: async (id, note, revision, as) => { sent.push(['save', id, note.text, revision]); w.as.push(as); if (w.during) await w.during(); if (w.fail) throw w.fail; return { id, revision: (revision || 0) + 1 }; },
         addPicture: async (id, pic) => { sent.push(['picture', id, pic]); if (w.fail) throw w.fail; },
         remove: async (id) => { sent.push(['remove', id]); },
     };
@@ -24,7 +25,7 @@ async function until(what, fn) { for (let i = 0; i < 200; i++) { if (await fn())
 
 /** Codes as far as keeping goes: what it has, and every answer held until the test lets it go. */
 function codes() {
-    const c = { notes: new Map(), comments: new Map(), held: [], asked: [], hold: false };
+    const c = { notes: new Map(), comments: new Map(), held: [], asked: [], hold: false, account: 'usr_ada' };
     const later = (what) => (c.hold === true || c.hold === what ? new Promise((r) => c.held.push(r)) : null);
     c.api = {
         account: async () => c.account || null,
@@ -189,6 +190,38 @@ const note = (id, more) => ({ id, at: '2026-12-26T20:00:00.000Z', text: 'a', wan
         c.account = 'usr_bob'; await shared.connect();
         assert.deepStrictEqual(c.asked.filter((x) => x[0] === 'save'), [['save', 'a', 'usr_ada']], "Ada's note went out as Bob's");
         assert.ok(/another account/.test(words(shared.line(kept.get('a')))));
+    });
+
+    // Nobody can say which account is signed in: a note with no writer yet waits for one, it does not go out for nobody.
+    await check('unverified-first-writer-refused: without a verified account a first save is not asked', async () => {
+        const w = world(); w.account = null; const n = w.add('a', { pictures: [{ id: 'p1', name: 'x' }] });
+        assert.strictEqual(await w.sync.push('a'), 'unbound');
+        assert.deepStrictEqual(w.sent, [], 'a note went out with no writer');
+        assert.ok(!n.by && !n.out && !n.revision && unsent(n), 'it is not kept here for the next account');
+        w.account = 'usr_ada'; await w.sync.push('a');
+        assert.deepStrictEqual(w.as, ['usr_ada']); assert.strictEqual(n.by, 'usr_ada'); assert.ok(!unsent(n));
+        const c = codes(); c.account = null;
+        const kept = new Map([['b', note('b')]]), shared = panel(c, kept);
+        await shared.connect();
+        assert.deepStrictEqual(c.asked, [], 'the panel sent a note with no writer');
+        const said = words(shared.line(kept.get('b'))); assert.ok(/which account/.test(said) && !/Going out|staff can see/.test(said), said);
+    });
+
+    // Asked of Codes, no answer, then gone from here: whether the staff can see it is not known, and not said either way.
+    await check('a picture on its way when it went from this device is unconfirmed, not "not seen"', async () => {
+        const w = world(); w.missing = new Set(['p1']);
+        const n = w.add('a', { revision: 1, sentEdit: 1, by: 'usr_ada', pictures: [{ id: 'p1', name: 'x', out: true }, { id: 'p2', name: 'y' }] });
+        await w.sync.push('a');
+        assert.ok(!n.pictures[0].sent && !unsent(n));
+        assert.deepStrictEqual(lost(n), [], 'a picture that may have arrived is said to be lost');
+        assert.deepStrictEqual(unconfirmed(n).map((p) => p.id), ['p1']);
+        const c = codes(), m = note('b', { revision: 1, sentEdit: 1, by: 'usr_ada', pictures: [{ id: 'p1', name: 'x', out: true }] });
+        c.notes.set('b', { note: {}, pictures: new Set(), revision: 1 });
+        const shared = panel(c, new Map([['b', m]]), new Set(['p1']));
+        await shared.connect();
+        const said = words(shared.line(m)); assert.ok(/may or may not have arrived/.test(said) && !/but not 1 picture/.test(said), said);
+        const both = note('d', { revision: 1, sentEdit: 1, by: 'usr_ada', pictures: [{ id: 'p1', name: 'x', out: true, lost: true }, { id: 'p3', name: 'z', lost: true }] });
+        const two = words(shared.line(both)); assert.ok(/but not 1 picture/.test(two) && /1 more picture may or may not/.test(two), two);
     });
 
     // An answer that is not one of the known troubles is said, not taken for "still asking".

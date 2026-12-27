@@ -87,9 +87,13 @@
                 if (note.conflict) return h('p', { class: 'wb-where is-warn' }, 'Changed somewhere else meanwhile. ', button('Send mine', async () => { try { const s = await cloud.read(note.id); await patch(note.id, (x) => { x.revision = s.revision; delete x.conflict; x.edit = (x.edit || 0) + 1; }); await sync.push(note.id); say('Yours is the one everybody sees now.'); } catch (e) { trouble(e); } }));
                 if (state === 'in' && note.edit === undefined) return h('p', { class: 'wb-where' }, 'Kept on this device from before notes were shared. It goes out once you change it.');
                 if (state === 'in' && note.by && account && note.by !== account) return h('p', { class: 'wb-where' }, 'Written while another account was signed in, so it stays on this device.');
+                if (state === 'in' && !note.by && !account && root.OVWbSync.unsent(note)) return h('p', { class: 'wb-where' }, 'Kept on this device: it goes out once it is clear which account is signed in.');
                 if (state === 'in' && root.OVWbSync.unsent(note)) return h('p', { class: 'wb-where' }, 'Going out to the staff…');
-                const gone = root.OVWbSync.lost(note).length;
-                if (state === 'in' && gone) return h('p', { class: 'wb-where is-warn' }, `The staff can see it, but not ${plural(gone, 'picture')}: ${gone > 1 ? 'they were' : 'it was'} gone from this device before ${gone > 1 ? 'they' : 'it'} went out.`);
+                const gone = root.OVWbSync.lost(note).length, unsure = root.OVWbSync.unconfirmed(note).length;
+                // Asked of Codes with no answer, then gone from here: it may have arrived or not, and neither is said for sure.
+                const maybe = unsure ? `${gone ? ' And ' : ''}${plural(unsure, gone ? 'more picture' : 'picture')} may or may not have arrived: ${unsure > 1 ? 'they were' : 'it was'} gone from this device before OpenVibe.Codes answered.` : '';
+                if (state === 'in' && gone) return h('p', { class: 'wb-where is-warn' }, `The staff can see it, but not ${plural(gone, 'picture')}: ${gone > 1 ? 'they were' : 'it was'} gone from this device before ${gone > 1 ? 'they' : 'it'} went out.${maybe}`);
+                if (state === 'in' && unsure) return h('p', { class: 'wb-where is-warn' }, `The staff can see the note. ${maybe}`);
                 if (state === 'in') return h('p', { class: 'wb-where' }, 'The staff can see it.');
                 if (state === 'signed_out') return h('p', { class: 'wb-where' }, 'Only on this device. ', button('Sign in to share', signIn));
                 return h('p', { class: 'wb-where' }, state === 'asking' ? 'Kept on this device.' : why);

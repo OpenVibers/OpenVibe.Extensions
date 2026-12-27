@@ -37,7 +37,8 @@ should do with it.
 
 Sign in once in the panel (*Sign in to share*). From then on your notes go to the whole staff by themselves; without a connection
 they wait on your device and go out later (a picture that is gone from your device before it went out is not shown to
-the staff, and the note says so). The list button shows them all: choose a site, a person or a status, open a note, read
+the staff, and the note says so; one that was on its way with no answer yet is said to be unconfirmed). While it is not
+clear which account is signed in, a new note stays on your device. The list button shows them all: choose a site, a person or a status, open a note, read
 its marks, say something about it. When you mark something that is marked already, the panel says by whom.
 
 Only the writer and the owner change a note or mark it as done. On a phone, or on a computer without the extension, the same
