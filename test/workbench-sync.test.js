@@ -1,5 +1,8 @@
 'use strict';
-/** How a note goes out (workbench/lib/sync.js): once, with what was written while it was on its way, and later when it could not. */
+/**
+ * How a note goes out (workbench/lib/sync.js and the panel's side of it, workbench/panel/shared.js): once, with what was
+ * written while it was on its way, later when it could not, never after it was deleted, never for another account.
+ */
 const assert = require('assert');
 const { create, unsent, outgoing } = require('../workbench/lib/sync');
 const { check, done } = require('./helpers/harness');
@@ -9,12 +12,41 @@ function world() {
     const cloud = {
         save: async (id, note, revision) => { sent.push(['save', id, note.text, revision]); if (w.during) await w.during(); if (w.fail) throw w.fail; return { id, revision: (revision || 0) + 1 }; },
         addPicture: async (id, pic) => { sent.push(['picture', id, pic]); if (w.fail) throw w.fail; },
+        remove: async (id) => { sent.push(['remove', id]); },
     };
     w.sync = create({ cloud, get: async (id) => notes.get(id), all: async () => [...notes.values()], patch: async (id, fn) => fn(notes.get(id)), picture: async (id) => ({ id }), wait: (fn) => { w.waiting = fn; } });
     w.add = (id, more) => { notes.set(id, { id, text: 'a', want: '', use: '', page: { url: 'https://openvibe.live/' }, marks: [], pictures: [], edit: 1, ...more }); return notes.get(id); };
     return w;
 }
 const err = (code, more) => Object.assign(new Error(code), { code }, more);
+const tick = () => new Promise((r) => setImmediate(r));
+async function until(what, fn) { for (let i = 0; i < 200; i++) { if (await fn()) return; await tick(); } throw new Error(`never: ${what}`); }
+
+/** Codes as far as keeping goes: what it has, and every answer held until the test lets it go. */
+function codes() {
+    const c = { notes: new Map(), held: [], asked: [], hold: false };
+    const later = (what) => (c.hold === true || c.hold === what ? new Promise((r) => c.held.push(r)) : null);
+    c.api = {
+        account: async () => c.account || null,
+        me: async () => { if (c.me) throw c.me; return { subject: 'usr_ada', name: 'Ada' }; },
+        save: async (id, note, revision, as) => { c.asked.push(['save', id, as]); await later('save'); const old = c.notes.get(id); c.notes.set(id, { note, pictures: old ? old.pictures : new Set(), revision: (old ? old.revision : 0) + 1 }); if (c.lose) { c.lose = false; throw err('offline'); } return { id, revision: c.notes.get(id).revision }; },
+        addPicture: async (id, pic) => { c.asked.push(['picture', id, pic]); await later('picture'); c.notes.get(id).pictures.add(pic); },
+        remove: async (id) => { c.asked.push(['remove', id]); if (!c.notes.delete(id)) throw err('refused', { status: 404 }); },
+        removePicture: async (id, pic) => { c.asked.push(['removePicture', id, pic]); if (!c.notes.has(id)) throw err('refused', { status: 404 }); c.notes.get(id).pictures.delete(pic); },
+    };
+    c.go = () => { while (c.held.length) c.held.shift()(); };
+    return c;
+}
+/** The panel's shared side (workbench/panel/shared.js) on a stand-in for Codes and for this device's keeping. */
+function panel(c, kept) {
+    const root = { OVPlatform: { createPlatform: () => ({}) }, OVConfig: {}, OVAuth: { createAuth: () => ({}) }, OVWbCloud: { create: () => c.api }, OVWbSync: require('../workbench/lib/sync'), fetch: () => { throw new Error('nothing is asked here but the stand-in'); } };
+    globalThis.self = root; delete require.cache[require.resolve('../workbench/panel/shared.js')]; require('../workbench/panel/shared.js');
+    const h = (tag, attrs, ...kids) => ({ tag, attrs, kids: kids.flat(Infinity) });
+    const keep = { get: async (id) => kept.get(id), list: async () => [...kept.values()], put: async (n) => { kept.set(n.id, n); }, picture: async (id) => ({ id }) };
+    return root.OVWbShared.create({ ext: {}, h, icon: () => null, iconButton: () => null, plural: (n, one) => `${n} ${one}`, say: () => {}, draw: () => {}, keep, live: () => null, openOwn: async () => {} });
+}
+const words = (v) => (v == null || typeof v !== 'object' ? (v == null || v === false ? '' : String(v)) : Array.isArray(v) ? v.map(words).join('') : words(v.kids));
+const note = (id, more) => ({ id, at: '2026-12-26T20:00:00.000Z', text: 'a', want: '', use: '', page: { url: 'https://openvibe.live/' }, marks: [], pictures: [], edit: 1, ...more });
 
 (async () => {
     await check('a new note goes out with its pictures, and only once', async () => {
@@ -47,6 +79,78 @@ const err = (code, more) => Object.assign(new Error(code), { code }, more);
     });
     await check("only the note goes out, not this device's bookkeeping", () => {
         assert.deepStrictEqual(Object.keys(outgoing({ at: 1, text: 'a', want: '', use: '', page: {}, marks: [], id: 'x', edit: 3, high: 2, copied: 'now', pictures: [] })), ['at', 'text', 'want', 'use', 'page', 'marks']);
+    });
+
+    // Deleted here while it was on its way: it does not stay at Codes for the whole staff.
+    await check('a note deleted while its first save is on its way is deleted at Codes too', async () => {
+        const c = codes(), kept = new Map([['a', note('a')]]), shared = panel(c, kept);
+        c.hold = true; const connected = shared.connect();
+        await until('the save is asked', () => c.held.length === 1);
+        const listed = { ...kept.get('a') };   // the list was read before the answer came
+        const gone = shared.remove(listed); c.hold = false; c.go(); await gone; kept.delete('a'); await connected;
+        assert.ok(!c.notes.has('a'), 'the deleted note is still at Codes');
+    });
+    await check('pictures deleted while one of them is on its way do not stay at Codes', async () => {
+        const c = codes(), n = note('a', { pictures: [{ id: 'p1', name: 'x' }, { id: 'p2', name: 'y' }] }), kept = new Map([['a', n]]), shared = panel(c, kept);
+        c.hold = 'picture'; const connected = shared.connect();
+        await until('the first picture is on its way', () => c.held.length === 1);
+        const all = [...n.pictures].map(async (p) => { await shared.removePicture(n, p); n.pictures = n.pictures.filter((x) => x.id !== p.id); });
+        c.hold = false; c.go(); await Promise.all(all); await connected;
+        assert.deepStrictEqual([...c.notes.get('a').pictures], [], 'a deleted picture is still at Codes');
+        assert.ok(!c.asked.some((x) => x[0] === 'picture' && x[2] === 'p2'), 'a picture deleted before its turn was sent');
+    });
+    await check('kept by Codes but its answer lost: deleted here, it is deleted at Codes too', async () => {
+        const c = codes(), kept = new Map([['a', note('a', { pictures: [{ id: 'p1', name: 'x' }] })]]), shared = panel(c, kept);
+        c.lose = true; await shared.connect();
+        assert.ok(c.notes.has('a') && !kept.get('a').revision, 'the stand-in kept it and the answer was lost');
+        await shared.remove(kept.get('a'));
+        assert.ok(!c.notes.has('a'), 'the note whose answer was lost is still at Codes');
+        await shared.remove(note('never'));
+        assert.ok(!c.asked.some((x) => x[1] === 'never'), 'a note that never went out is asked of Codes');
+    });
+    await check('a deleted note is not sent again by a later push', async () => {
+        const w = world(); w.add('a', { revision: 1, sentEdit: 0 });
+        await w.sync.remove('a'); w.notes.delete('a'); w.add('a', { revision: 1, sentEdit: 0 });
+        assert.strictEqual(await w.sync.push('a'), 'nothing'); assert.deepStrictEqual(w.sent, [['remove', 'a']]);
+    });
+
+    // Born before this change: the notes of step 1 were kept "only in this browser".
+    await check('a note kept before notes were shared stays on this device until it is changed', async () => {
+        const c = codes(), old = note('old', { edit: undefined }), kept = new Map([['old', old]]), shared = panel(c, kept);
+        await shared.connect();
+        assert.deepStrictEqual(c.asked, [], 'an old note went out by itself');
+        assert.ok(!/The staff can see it/.test(words(shared.line(old))), 'an old note is said to be shared');
+        shared.changed(old); assert.ok(unsent(old), 'changed, it goes out');
+    });
+
+    // Another account signed in on this browser: a note goes out only for the account it was written for.
+    await check("a note written for one account does not go out as another's", async () => {
+        const c = codes(); c.account = 'usr_bob';
+        const kept = new Map([['a', note('a', { by: 'usr_ada' })], ['b', note('b')]]), shared = panel(c, kept);
+        await shared.connect();
+        assert.deepStrictEqual(c.asked.map((x) => x[1]), ['b'], "Ada's note went out as Bob's");
+        assert.strictEqual(kept.get('b').by, 'usr_bob');
+        assert.ok(/another account/.test(words(shared.line(kept.get('a')))));
+    });
+    await check('the token that would carry it is checked: for another account nothing is asked', async () => {
+        const { create: cloudOf } = require('../workbench/lib/cloud');
+        const token = (sub) => `x.${Buffer.from(JSON.stringify({ sub, scope: 'dock workbench' })).toString('base64url')}.y`;
+        let now = token('usr_bob'), asked = 0;
+        const cloud = cloudOf({ auth: { accessToken: async () => now }, fetch: async () => { asked++; return { ok: true, json: async () => ({ id: 'a', revision: 1 }) }; } });
+        assert.strictEqual(await cloud.account(), 'usr_bob');
+        await assert.rejects(cloud.save('a', {}, undefined, 'usr_ada'), (e) => e.code === 'other_account');
+        await assert.rejects(cloud.addPicture('a', 'p1', 'x', new Blob(['x'], { type: 'image/webp' }), 'usr_ada'), (e) => e.code === 'other_account');
+        assert.strictEqual(asked, 0);
+        now = token('usr_ada'); await cloud.save('a', {}, undefined, 'usr_ada'); assert.strictEqual(asked, 1);
+    });
+
+    // An answer that is not one of the known troubles is said, not taken for "still asking".
+    await check('Codes without the shared notes yet: the panel says so and offers to try again', async () => {
+        const c = codes(); c.me = err('refused', { status: 404 }); c.me.message = 'OpenVibe.Codes refused it (404).';
+        const shared = panel(c, new Map());
+        assert.strictEqual(await shared.connect(), false);
+        const said = words(shared.list());
+        assert.ok(/refused it \(404\)/.test(said) && /Try again/.test(said) && !/Asking who you are/.test(said), said);
     });
     done();
 })();

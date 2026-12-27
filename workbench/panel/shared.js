@@ -10,7 +10,7 @@
         create({ ext, h, icon, iconButton, plural, say, draw, keep, live, openOwn }) {
             const platform = root.OVPlatform.createPlatform(ext, root.OVConfig), web = root.fetch.bind(root);
             const auth = root.OVAuth.createAuth({ platform, config: root.OVConfig, fetch: web }), cloud = root.OVWbCloud.create({ auth, fetch: web });
-            let state = 'asking', me = null, why = '', rows = null, next = null, filters = null, opened = null, twins = [], loading = false;
+            let state = 'asking', me = null, account = null, why = '', rows = null, next = null, filters = null, opened = null, twins = [], loading = false;
             const q = { site: '', author: '', status: 'unfinished' };
 
             const get = async (id) => { const n = live(); return n && n.id === id ? n : await keep.get(id); };
@@ -22,7 +22,11 @@
             }
 
             async function connect() {
-                try { me = await cloud.me(); state = 'in'; why = ''; } catch (e) { trouble(e, true); return false; }
+                try { me = await cloud.me(); account = await cloud.account(); state = 'in'; why = ''; } catch (e) {
+                    // Any other answer (Codes without the shared notes yet, a page that is not JSON) is said too, not "asking" forever.
+                    if (!['signed_out', 'not_staff', 'offline'].includes(e.code)) { state = 'away'; why = `${e.message || 'OpenVibe.Codes did not answer as expected.'} The note is kept here.`; draw(); } else trouble(e, true);
+                    return false;
+                }
                 draw();
                 await sync.all();
                 return true;
@@ -32,7 +36,7 @@
                 if (await connect() && rows === null) await load();
             }
             /** The note changed on this device: it goes out a moment after the last word. */
-            function changed(note) { note.edit = (note.edit || 0) + 1; if (state === 'in') sync.later(note.id); }
+            function changed(note) { note.edit = (note.edit || 0) + 1; if (state === 'in') { if (account && !note.by) note.by = account; sync.later(note.id); } }
 
             async function load(more) {
                 loading = true; draw();
@@ -58,7 +62,7 @@
                 // One of the person's own, written on another device or gone from this one: it can be worked on here.
                 if (me && opened.author.subject === me.subject && !await keep.get(id)) {
                     const last = Math.max(0, ...opened.note.marks.map((m) => m.n));
-                    await keep.put({ id, ...opened.note, high: last, last, revision: opened.revision, edit: 0, sentEdit: 0, pictures: opened.pictures.map((p) => ({ id: p.id, name: p.name, sent: true })) });
+                    await keep.put({ id, ...opened.note, high: last, last, revision: opened.revision, edit: 0, sentEdit: 0, ...(account ? { by: account } : {}), pictures: opened.pictures.map((p) => ({ id: p.id, name: p.name, sent: true })) });
                 }
                 if (await keep.get(id)) { await openOwn(id); return; }
                 draw();
@@ -81,6 +85,8 @@
             /** One line under the note: where it is. */
             function line(note) {
                 if (note.conflict) return h('p', { class: 'wb-where is-warn' }, 'Changed somewhere else meanwhile. ', button('Send mine', async () => { try { const s = await cloud.read(note.id); await patch(note.id, (x) => { x.revision = s.revision; delete x.conflict; x.edit = (x.edit || 0) + 1; }); await sync.push(note.id); say('Yours is the one everybody sees now.'); } catch (e) { trouble(e); } }));
+                if (state === 'in' && note.edit === undefined) return h('p', { class: 'wb-where' }, 'Kept on this device from before notes were shared. It goes out once you change it.');
+                if (state === 'in' && note.by && account && note.by !== account) return h('p', { class: 'wb-where' }, 'Written while another account was signed in, so it stays on this device.');
                 if (state === 'in') return h('p', { class: 'wb-where' }, root.OVWbSync.unsent(note) ? 'Going out to the staff…' : 'The staff can see it.');
                 if (state === 'signed_out') return h('p', { class: 'wb-where' }, 'Only on this device. ', button('Sign in to share', signIn));
                 return h('p', { class: 'wb-where' }, state === 'asking' ? 'Kept on this device.' : why);
@@ -135,7 +141,7 @@
                 return h('section', { class: 'wb-field' }, talk(s), h('div', { class: 'wb-shots' }, badge(s.status), button(s.status === 'done' ? 'Open it again' : 'Mark as done', () => close(note.id, s.status === 'done' ? 'open' : 'done'))));
             }
 
-            return { connect, changed, look, line, already, list, under, other, image, get reading() { return !!opened; }, leave() { opened = null; }, async remove(note) { if (note.revision) await cloud.remove(note.id); rows = null; }, async removePicture(note, p) { if (p.sent) await cloud.removePicture(note.id, p.id); } };
+            return { connect, changed, look, line, already, list, under, other, image, get reading() { return !!opened; }, leave() { opened = null; }, async remove(note) { await sync.remove(note.id); rows = null; }, async removePicture(note, p) { await sync.removePicture(note.id, p.id); } };
         },
     };
 })(self);

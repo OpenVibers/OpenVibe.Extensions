@@ -3,9 +3,13 @@
  * later when not. A note counts its edits; the count that was sent is written beside it, so an edit made while a note is
  * on its way goes out next, and nothing is sent twice for nothing.
  *
- *   OVWbSync.create({ cloud, get, all, patch, picture, wait }) → { push(id), later(id), all() }
+ *   OVWbSync.create({ cloud, get, all, patch, picture, wait }) → { push(id), later(id), all(), remove(id), removePicture(id, pic) }
  *     get(id) → the note as it is now · all() → every note · patch(id, fn) changes it where it lives · picture(id) → a Blob
  *   OVWbSync.unsent(note)  → is there something of it that nobody else has?
+ *
+ * A note kept before notes went out (it has no count of edits) stays on this device until it is changed. A note belongs
+ * to the account it was written or first sent for (`by`) and goes out for no other. Deleted here, nothing more of it goes
+ * out, and what is on its way is let arrive and then deleted at Codes too.
  */
 (function (root, factory) {
     const api = factory();
@@ -13,23 +17,41 @@
     else root.OVWbSync = api;
 })(typeof self !== 'undefined' ? self : this, function () {
     'use strict';
-    const unsent = (n) => !n.foreign && (!n.revision || (n.edit || 0) !== n.sentEdit || (n.pictures || []).some((p) => !p.sent));
+    const unsent = (n) => !n.foreign && n.edit !== undefined && (!n.revision || n.edit !== n.sentEdit || (n.pictures || []).some((p) => !p.sent));
     /** What Codes keeps of a note: the note, not this device's bookkeeping. */
     const outgoing = (n) => ({ at: n.at, text: n.text, want: n.want, use: n.use, page: n.page, marks: n.marks });
+    const missing = (e) => e && e.code === 'refused' && e.status === 404;
 
     function create({ cloud, get, all, patch, picture, wait = (fn, ms) => setTimeout(fn, ms) }) {
-        const busy = new Map(), again = new Set(), timers = new Set();
-        async function send(id) {
+        const busy = new Map(), again = new Set(), timers = new Set(), gone = new Set();
+        const account = async () => (cloud.account ? await cloud.account() : null);
+        /** The note and the picture as they are now, unless they were deleted meanwhile. */
+        async function still(id, pic) {
+            if (gone.has(id) || (pic && gone.has(`${id}/${pic}`))) return null;
             const n = await get(id);
+            return n && (!pic || (n.pictures || []).some((q) => q.id === pic)) ? n : null;
+        }
+        async function send(id) {
+            const n = await still(id);
             if (!n || !unsent(n) || !n.page) return 'nothing';
-            if (!n.revision || (n.edit || 0) !== n.sentEdit) {
-                const edit = n.edit || 0, r = await cloud.save(id, outgoing(n), n.revision);
-                await patch(id, (x) => { x.revision = r.revision; x.sentEdit = edit; delete x.conflict; });
+            const as = await account();
+            if (n.by && as && n.by !== as) return 'nothing';   // written for another account: it waits here for its writer
+            const by = n.by || as || undefined;
+            if (!n.revision || n.edit !== n.sentEdit) {
+                const edit = n.edit;
+                if (!n.revision && !n.out) await patch(id, (x) => { x.out = true; });   // asked once: Codes may have it even if no answer came
+                if (!await still(id)) return 'nothing';
+                const r = await cloud.save(id, outgoing(n), n.revision, by);
+                await patch(id, (x) => { x.revision = r.revision; x.sentEdit = edit; if (by) x.by = by; delete x.conflict; });
             }
             for (const p of n.pictures || []) {
-                if (p.sent) continue;
+                if (p.sent || !await still(id, p.id)) continue;
                 const blob = await picture(p.id);
-                if (blob) await cloud.addPicture(id, p.id, p.name, blob);
+                if (blob) {
+                    await patch(id, (x) => { const y = (x.pictures || []).find((q) => q.id === p.id); if (y) y.out = true; });
+                    if (!await still(id, p.id)) continue;
+                    await cloud.addPicture(id, p.id, p.name, blob, by);
+                }
                 await patch(id, (x) => { const y = (x.pictures || []).find((q) => q.id === p.id); if (y) y.sent = true; });
             }
             return 'sent';
@@ -50,7 +72,27 @@
             }
             return 'sent';
         }
-        return { push, later, all: everything };
+        /** Whatever of it is on its way arrives first, so that what is deleted at Codes is all of it. */
+        async function settled(id) { while (busy.has(id)) await busy.get(id).catch(() => {}); }
+        /** Deleted on this device: nothing more of it goes out, and Codes deletes what it has. Throws when Codes could not. */
+        async function remove(id) {
+            gone.add(id);
+            try {
+                await settled(id);
+                const n = await get(id);
+                if (n && (n.revision || n.out)) await cloud.remove(id).catch((e) => { if (!missing(e)) throw e; });
+            } catch (e) { gone.delete(id); throw e; }
+        }
+        async function removePicture(id, pic) {
+            const key = `${id}/${pic}`;
+            gone.add(key);
+            try {
+                await settled(id);
+                const n = await get(id), p = n && (n.pictures || []).find((q) => q.id === pic);
+                if (p && (p.sent || p.out) && (n.revision || n.out)) await cloud.removePicture(id, pic).catch((e) => { if (!missing(e)) throw e; });
+            } catch (e) { gone.delete(key); throw e; }
+        }
+        return { push, later, all: everything, remove, removePicture };
     }
     return { create, unsent, outgoing };
 });
