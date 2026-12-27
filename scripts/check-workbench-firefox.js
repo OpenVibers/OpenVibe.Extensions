@@ -129,7 +129,8 @@ async function session(testAccess) {
         await until('the motion fixture', 'return typeof motionStatus === "function"');
         const motionPanel = (await m.send('WebDriver:NewWindow', { type: 'window' })).handle;
         await at(motionPanel); await openPage(`${base}?tab=0&own=1`);
-        const motionTab = await until('the motion tab', `return (await browser.tabs.query({ url: ${JSON.stringify(url)} }))[0]?.id`);
+        // A match pattern names no port (Firefox refuses one); without it, it matches every port.
+        const motionTab = await until('the motion tab', `return (await browser.tabs.query({ url: 'http://127.0.0.1/motion' }))[0]?.id`);
         await openPage(`${base}?tab=${motionTab}&own=1`);
         const motion = await motionFixture.exercise({
             page: async expr => { await at(pageTab); return run('return (' + expr + ');'); },
