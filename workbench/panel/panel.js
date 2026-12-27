@@ -54,7 +54,11 @@
     async function lost() {
         try { await new Promise((r) => setTimeout(r, 700)); await connect(); await start(); } catch { trouble = 'moved'; draw(); }
     }
+    /** The note is about the page that is open in the tab: only then may the page add to it. */
+    const onThisPage = () => !!port && !!draft && same(draft.note.page || page, page);
+    function putDown() { tool = null; draw(); ask('tool', { tool: null }).catch(() => {}); }
     function heard(m) {
+        if ((m.ev === 'mark' || m.ev === 'shotbox') && !onThisPage()) { putDown(); sync(); say('This note is about another page. Press "New note here" to mark this one.'); return; }
         if (m.ev === 'mark') {
             const mark = draft.add(m.mark.kind, m.mark.on, { id: m.mark.id, geo: m.mark.geo });
             if (!mark) { say(`A note holds ${self.OVWbNote.MAX_MARKS} marks. Start another one.`); sync(); return; }
@@ -90,17 +94,21 @@
         const n = await keep.get(id); if (!n) return;
         await save();
         view = 'note'; draft = create(n.page, n);
+        if (tool && !same(n.page, page)) putDown();
         if (port && same(n.page, page)) await ask('restore', { marks: n.marks.map((m) => ({ id: m.id, kind: m.kind, n: m.n, words: m.kind === 'words' ? m.words : '', selector: m.on && m.on.selector, geo: m.geo })) }).catch(() => {});
         sync(); draw();
     }
 
     async function picture(want, rect) {
         if (busy) return;
+        const note = draft.note, moved = () => draft.note !== note || !onThisPage();
         busy = want; draw(); say('Taking the picture…', true);
         try {
             const p = await shoot.take(tabId, want, rect), id = `pic_${crypto.randomUUID()}`;
             covers = p.covers;
+            if (moved()) throw new Error('Another note was opened while the picture was taken, so it was not kept.');
             await keep.addPicture(id, p.blob);
+            if (moved()) { await keep.removePicture(id).catch(() => {}); throw new Error('Another note was opened while the picture was taken, so it was not kept.'); }
             const what = { page: 'The whole page', box: 'A part of the page', marks: 'What is marked' }[want];
             draft.note.pictures.push({ id, name: what, width: p.width, height: p.height });
             changed();
@@ -161,7 +169,7 @@
         out.push(h('section', { class: 'wb-field' }, h('h2', { class: 'wb-title' }, 'Pictures'),
             h('div', { class: 'wb-shots' }, shot('page', 'window', 'Page'), shot('box', 'scissors', 'A part'), shot('marks', 'camera', 'The marks', !n.marks.length)),
             n.pictures.length ? h('ul', { class: 'wb-pics' }, n.pictures.map((p) => { const img = h('img', { alt: `${p.name}, ${p.width} x ${p.height}`, loading: 'lazy' }); urlOf(p.id).then((u) => { if (u) img.src = u; });
-                return h('li', {}, img, iconButton('trash', `Delete the picture: ${p.name}`, async () => { n.pictures = n.pictures.filter((x) => x.id !== p.id); changed(); draw(); }), iconButton('copy', `Copy the picture: ${p.name}`, () => copyPicture(p.id)), h('span', {}, p.name)); })) : null));
+                return h('li', {}, img, iconButton('trash', `Delete the picture: ${p.name}`, async () => { n.pictures = n.pictures.filter((x) => x.id !== p.id); changed(); draw(); if (urls.has(p.id)) { URL.revokeObjectURL(urls.get(p.id)); urls.delete(p.id); } await keep.removePicture(p.id).catch(() => say('The picture could not be deleted from this device.')); }), iconButton('copy', `Copy the picture: ${p.name}`, () => copyPicture(p.id)), h('span', {}, p.name)); })) : null));
 
         const hid = covers.filter((c) => c.covered).length;
         if (covers.length && here) {

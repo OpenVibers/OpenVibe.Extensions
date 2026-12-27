@@ -3,7 +3,8 @@
  * the network for nothing. What a person typed into the page is never read: a field says only what kind it is.
  *
  *   OVWbDescribe.at(x, y, skip)      → the deepest element at a point of the window (open shadow roots included)
- *   OVWbDescribe.element(el, allow)  → { name, selector, text, rect, look, rules, beside, warnings }
+ *   OVWbDescribe.element(el, allow, open)  → { name, selector, text, rect, look, rules, beside, warnings }; allow: the words,
+ *                                    open: the elements (private parts, messages) the writer uncovered
  *   OVWbDescribe.find(selector)      → the element a selector names, or null
  *   OVWbDescribe.page(allow)         → { url, title, width, height, ratio, theme, … }
  *   OVWbDescribe.secrets()           → [{ key, kind, el, near, rects(), words }] what pictures and texts must not show
@@ -17,6 +18,11 @@
     const MADE_UP = /\d{4,}|[0-9a-f]{8,}|^:|^(css|sc|jsx|svelte)-/i;   // names a build or a list makes: they change
     const STATE = /^(is-|has-|active$|open$|hover$|focus|selected$|show$|hidden$)/;
     const TYPED = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
+    const PRIVATE = '[data-ov-private]';
+    // Our mail and message pages: there every longer text is somebody's message (secrets() covers it in pictures too).
+    const MESSAGES = /^\/(dm|dms|messages|inbox|mail|me\/(messages|inbox|dms?))(\/|$)/;
+    const messagesIn = (doc) => doc === document && /(^|\.)openvibe\.[a-z]+$/.test(location.hostname) && (location.hostname === 'openvibe.email' || MESSAGES.test(location.pathname));
+    const isMessage = (n) => n.data.trim().length > 24 && !n.parentElement.closest('nav, header, footer, button, h1, h2, label');
 
     function at(x, y, skip) {
         let el = document.elementsFromPoint(x, y).find((e) => e !== skip) || document.documentElement;
@@ -77,18 +83,28 @@
     }
 
     const seen = (el) => (el.checkVisibility ? el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) : el.getClientRects().length > 0);
-    /** Every visible text node under el, but nothing a person typed and nothing that is code. */
-    function* texts(el, limit) {
+    /** Every visible text node under el, but nothing a person typed and nothing that is code. An element `closed` says is
+     *  given itself, in place of everything in it. */
+    function* texts(el, limit, closed) {
+        const shut = new Set();
         const walk = document.createTreeWalker(el, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
-            acceptNode: (n) => (n.nodeType === 3 ? (n.data.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP)
-                : /^(script|style|noscript|template|svg)$/i.test(n.localName) || n.matches(TYPED) || !seen(n) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP),
+            acceptNode: (n) => (shut.has(n.parentNode) ? NodeFilter.FILTER_REJECT : n.nodeType === 3 ? (n.data.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP)
+                : /^(script|style|noscript|template|svg)$/i.test(n.localName) || n.matches(TYPED) || !seen(n) ? NodeFilter.FILTER_REJECT
+                    : closed && closed(n) ? (shut.add(n), NodeFilter.FILTER_ACCEPT) : NodeFilter.FILTER_SKIP),
         });
         for (let i = 0, n; i < limit && (n = walk.nextNode()); i++) yield n;
     }
-    function textOf(el, allow) {
+    /** The words of el as a note may hold them: what a picture covers (a private part, a message) is covered here too. */
+    function textOf(el, allow, open) {
         if (el.matches(TYPED) || el.closest('[contenteditable]:not([contenteditable="false"])')) return '';
+        const shut = (e) => !(open && open.has(e));
+        for (let p = el.closest(PRIVATE); p; p = p.parentElement && p.parentElement.closest(PRIVATE)) if (shut(p)) return '[covered: private part]';
+        const messages = messagesIn(el.ownerDocument);
         let s = '';
-        for (const n of texts(el, 400)) { s += ` ${n.data}`; if (s.length > 1500) break; }
+        for (const n of texts(el, 400, (e) => e.matches(PRIVATE) && shut(e))) {
+            s += ` ${n.nodeType === 1 ? '[covered: private part]' : messages && isMessage(n) && shut(n.parentElement) ? '[covered: message]' : n.data}`;
+            if (s.length > 1500) break;
+        }
         return scrub.line(scrub.text(s, allow), 300);
     }
 
@@ -196,12 +212,12 @@
         return out;
     }
 
-    function element(el, allow) {
+    function element(el, allow, open) {
         const r = el.getBoundingClientRect(), typed = el.matches(TYPED);
         const label = scrub.line(scrub.text(el.getAttribute('aria-label') || el.getAttribute('alt') || el.getAttribute('title') || '', allow), 80);
         return {
             name: nameOf(el), selector: selectorOf(el), role: el.getAttribute('role') || '',
-            text: typed ? field(el) : textOf(el, allow) || label,
+            text: typed ? field(el) : textOf(el, allow, open) || label,
             rect: { x: round(r.left + scrollX), y: round(r.top + scrollY), width: round(r.width), height: round(r.height) },
             look: lookOf(el), rules: rulesOf(el), beside: besideOf(el), warnings: warningsOf(el),
         };
@@ -222,7 +238,6 @@
     // ── What must not be shown ──────────────────────────────────────────────────────────────────────────────────────
     // Frames of other sites that show a picture and nobody's words; every other frame we cannot read is covered.
     const SHOWS = /^(www\.)?(youtube(-nocookie)?\.com|player\.twitch\.tv|clips\.twitch\.tv|player\.vimeo\.com|player\.kick\.com|openvibe\.(live|video|media|bot|games|pics)|play\.openvibe\.games)$/;
-    const MESSAGES = /^\/(dm|dms|messages|inbox|mail|me\/(messages|inbox|dms?))(\/|$)/;
     function secrets() {
         const out = [], count = {};
         const add = (kind, near, rects, words) => { count[kind] = (count[kind] || 0) + 1; out.push({ key: `${kind} ${count[kind]}`, kind, el: near, near: nameOf(near), rects, words: words || null }); };
@@ -247,10 +262,10 @@
                 let host = ''; try { host = new URL(f.src || f.data || '', location.href).hostname; } catch { /* no address */ }
                 if (!SHOWS.test(host)) add('frame we cannot read', f, shift(whole(f)));
             }
-            const messages = doc === document && /(^|\.)openvibe\.[a-z]+$/.test(location.hostname) && (location.hostname === 'openvibe.email' || MESSAGES.test(location.pathname));
+            const messages = messagesIn(doc);
             for (const n of texts(doc.body || doc.documentElement, 40000)) {
                 const range = () => { const r = doc.createRange(); r.selectNodeContents(n); return r; };
-                if (messages && n.data.trim().length > 24 && !n.parentElement.closest('nav, header, footer, button, h1, h2, label')) { add('message', n.parentElement, shift(() => range().getClientRects())); continue; }
+                if (messages && isMessage(n)) { add('message', n.parentElement, shift(() => range().getClientRects())); continue; }
                 if (!/[@\d]/.test(n.data)) continue;
                 for (const h of scrub.find(n.data)) {
                     const word = n.data.slice(h.start, h.end), r = doc.createRange();

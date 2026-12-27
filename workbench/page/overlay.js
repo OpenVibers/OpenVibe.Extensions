@@ -177,7 +177,7 @@
         const m = { id: `m${Date.now().toString(36)}${++count}`, kind, el, selector: D.selectorOf(el), aw: r.width, ah: r.height, n: 0, words: '', shown: false, lost: false,
             g: !g ? {} : g.pts ? { pts: g.pts.map(rel) } : { x: g.x - r.left, y: g.y - r.top, w: g.w, h: g.h } };
         marks.set(m.id, m);
-        const on = D.element(el, allow.words);
+        const on = D.element(el, allow.words, allow.els);
         if (kind === 'box') { on.inside = within(g); const r2 = g; on.drawn = { x: Math.round(r2.x + scrollX), y: Math.round(r2.y + scrollY), width: Math.round(r2.w), height: Math.round(r2.h) }; on.rect = on.drawn; }
         say({ ev: 'mark', mark: { id: m.id, kind, on, geo: { g: m.g, aw: r.width, ah: r.height } } });
     }
@@ -303,7 +303,7 @@
             return { missing };
         },
         focus: (c) => { const m = marks.get(c.id); if (m && m.el.isConnected) { m.el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' }); hot = m.id; } return { there: !!m && !m.lost }; },
-        read: () => ({ page: D.page(allow.words), marks: [...marks.values()].filter((m) => m.el.isConnected).map((m) => ({ id: m.id, on: { ...D.element(m.el, allow.words), ...(m.kind === 'box' ? { rect: undefined } : {}) } })) }),
+        read: () => ({ page: D.page(allow.words), marks: [...marks.values()].filter((m) => m.el.isConnected).map((m) => ({ id: m.id, on: { ...D.element(m.el, allow.words, allow.els), ...(m.kind === 'box' ? { rect: undefined } : {}) } })) }),
         uncover: (c) => { const s = last.get(c.key); if (s) { const set = s.words ? allow.words : allow.els, v = s.words || s.el; if (c.on) set.add(v); else set.delete(v); } return { covers: secrets.map((x) => ({ key: x.key, kind: x.kind, near: x.near, covered: covered(x) })) }; },
         shot,
         bye: () => { end(); return {}; },
