@@ -7,6 +7,7 @@
     "test": "node test/run.js",
     "pack": "node scripts/pack.js",
     "pack:stores": "node scripts/pack.js --stores",
+    "pack:staff": "node scripts/pack.js --staff",
     "lint:firefox": "node scripts/lint-firefox.js",
     "pack:dev": "node scripts/pack.js --api http://localhost:4850",
     "icons": "node scripts/icons.js"

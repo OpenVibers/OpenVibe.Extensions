@@ -1,0 +1,43 @@
+# The Workbench: mark up a page, hand it to an agent
+
+![A page with two marks, and the Workbench beside it](marks.webp)
+
+**Open it.** Press **Alt+Shift+M** on any page, or the OpenVibe button and then *Mark up this page*. Press the keys again to
+close it. The panel opens beside the page; the window button at its top gives it its own window, so the page keeps its full
+width.
+
+**Mark.** Choose a tool, then the page:
+
+| Tool | What you do |
+|---|---|
+| Pick | Press what you mean. Arrow up takes what is round it; Enter marks without a press, for a menu that closes on one. |
+| Box | Drag round it. |
+| Arrow | Drag to what you mean. |
+| Draw | Draw a line by hand. |
+| Pin | Press the exact point. |
+| Words | Press where the words go, then type them in the panel. |
+
+Esc puts the tool down. Each mark has a number, its own words, and stays on its thing when the page scrolls.
+
+**Write.** One sentence is enough: *The box covers the timeline.* If you know how it should be, say that below the marks.
+
+**Take a picture.** The page, a part, or the marks. What people typed, their addresses and messages are covered; the list
+*Covered in pictures and words* lets you show one thing when it is what you mean.
+
+![What is marked](picture.webp)
+
+**Copy as a prompt.** *Full* has every measurement, *Short* the essentials. Paste it into Claude Code, Codex, ChatGPT or any
+other agent: it says which repository, which file and how to check. The list button at the top holds all your notes: tick
+several and copy them as one.
+
+On a website that is not ours the note is a reference: it says what you noticed and asks for nothing, unless you write what we
+should do with it.
+
+## Install
+
+- **Chrome, Edge, Brave:** unzip `openvibe-companion-staff-…-chrome.zip`, open `chrome://extensions`, switch on *Developer
+  mode*, press *Load unpacked* and choose the folder.
+- **Firefox:** `about:debugging`, *This Firefox*, *Load Temporary Add-on*, choose the Firefox zip. It is gone after Firefox
+  closes until the add-on is signed.
+
+It replaces the Companion if you have it: everything the Companion does is in it.

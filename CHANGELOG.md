@@ -6,6 +6,11 @@ history.
 
 ## Unreleased
 
+- **The Workbench, for our staff** ([docs/workbench](docs/workbench/README.md), `workbench/`). On any page: pick an element,
+  draw a box, an arrow or a line, set a pin or words; take a picture of the page, a part or the marks; write what is wrong;
+  copy it all as one prompt that works in any agent. Each mark records what it is on, and on our sites the repository and the
+  stylesheet rule. It is in the staff build only (`npm run pack:staff`): the store zips are made of `browser/` alone and a
+  store build that finds any of it stops. It asks for no new right: the shortcut lets it onto one tab at a time.
 - **A shop's codes past the first 200 reach the popup.** `lib/api.js` `coupons()` follows the Coupons
   API's `next` page by page (at most 10 pages, 2,000 codes) and returns one list, each code once. It
   takes only the offset and limit from `next` and asks its own origin for this shop's path, so a bad

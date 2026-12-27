@@ -1,0 +1,75 @@
+/*
+ * Pictures of the marked tab, put together from what the browser shows: the page (scrolled through), the part a person
+ * drew a box round, or what is marked. The page layer (page/overlay.js) covers what must not be seen before each one.
+ *
+ *   OVWbShoot.create({ ext, ask }).take(tabId, want, rect)   → { blob, width, height, covers, cut }
+ */
+(function (root, factory) {
+    const api = factory();
+    if (typeof module === 'object' && module.exports) module.exports = api;
+    else root.OVWbShoot = api;
+})(typeof self !== 'undefined' ? self : this, function () {
+    'use strict';
+    const MOST = 14, GAP = 560;   // screens in one picture; Chrome allows two captures a second
+
+    /** Where each screen starts, so that together they show area without a gap. */
+    function stops(area, view, page) {
+        const end = Math.min(page.h, area.y + area.h), out = [];
+        for (let y = area.y; y < end && out.length < MOST; y += view.h) out.push(Math.max(0, Math.min(y, page.h - view.h)));
+        return { at: [...new Set(out)], cut: area.y + MOST * view.h < end };
+    }
+    function bytes(dataUrl) {
+        const raw = atob(dataUrl.slice(dataUrl.indexOf(',') + 1)), b = new Uint8Array(raw.length);
+        for (let i = 0; i < raw.length; i++) b[i] = raw.charCodeAt(i);
+        return new Blob([b], { type: 'image/png' });
+    }
+
+    function create({ ext, ask }) {
+        let last = 0;
+        async function grab(tabId) {
+            const wait = last + GAP - Date.now();
+            if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+            const tab = await ext.tabs.get(tabId);
+            if (!tab.active) throw new Error('Show the marked tab first: a picture is of the tab you see.');
+            const url = await ext.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
+            last = Date.now();
+            const after = await ext.tabs.get(tabId);   // somebody changed tabs meanwhile: it could be another page
+            if (!after.active || after.windowId !== tab.windowId || after.url !== tab.url) throw new Error('The tab changed while the picture was taken. Try again.');
+            return createImageBitmap(bytes(url));
+        }
+        async function take(tabId, want, rect) {
+            const plan = await ask('shot', { phase: 'begin', want, rect });
+            try {
+                const { area, view, page } = plan;
+                let canvas = null, pen = null, scale = 1, cut = false;
+                const start = (bitmap, h) => {
+                    scale = bitmap.width / view.w;
+                    scale = Math.min(scale, 16000 / h);
+                    canvas = document.createElement('canvas');
+                    canvas.width = Math.max(1, Math.round(area.w * scale)); canvas.height = Math.max(1, Math.round(h * scale));
+                    pen = canvas.getContext('2d');
+                };
+                if (!plan.scrolls) {
+                    const b = await grab(tabId), k = b.width / view.w;
+                    start(b, area.h);
+                    pen.drawImage(b, area.x * k, area.y * k, area.w * k, area.h * k, 0, 0, canvas.width, canvas.height);
+                } else {
+                    const s = stops(area, view, page); cut = s.cut;
+                    const h = cut ? s.at[s.at.length - 1] + view.h - area.y : area.h;
+                    for (let i = 0; i < s.at.length; i++) {
+                        const at = await ask('shot', { phase: 'at', y: s.at[i], first: i === 0, last: i === s.at.length - 1 });
+                        const b = await grab(tabId), k = b.width / view.w;
+                        if (!canvas) start(b, h);
+                        const top = Math.max(at.y, area.y), bottom = Math.min(at.y + view.h, area.y + h);
+                        if (bottom > top) pen.drawImage(b, area.x * k, (top - at.y) * k, area.w * k, (bottom - top) * k, 0, (top - area.y) * scale, canvas.width, (bottom - top) * scale);
+                    }
+                }
+                const blob = await new Promise((r) => canvas.toBlob(r, 'image/webp', 0.92));
+                if (!blob) throw new Error('The picture could not be made.');
+                return { blob, width: canvas.width, height: canvas.height, covers: plan.covers, cut };
+            } finally { await ask('shot', { phase: 'end' }).catch(() => {}); }
+        }
+        return { take };
+    }
+    return { create, stops, MOST };
+});

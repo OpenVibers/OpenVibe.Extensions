@@ -217,6 +217,24 @@ To load it:
 In Firefox, host permissions for MV3 extensions can be withheld. If they are, the settings page
 shows "Allow access to the OpenVibe sites".
 
+## The Workbench (staff build only)
+
+`workbench/` lets our staff mark up a page and turn it into a prompt for an agent; [docs/workbench](docs/workbench/README.md)
+is its one-page guide. It is not in the store version.
+
+```bash
+npm run pack:staff                  # dist/openvibe-companion-staff-<version>-chrome.zip and -firefox.zip, and unpacked beside them
+```
+
+| | |
+|---|---|
+| **When it runs** | Nothing of it is on a page until a person presses Alt+Shift+M or "Mark up this page". No content script, no right to any website: the press lets it onto that one tab (`activeTab`). |
+| **What a page can see** | That a layer is there. The marks are drawn in a closed shadow root in the extension's own world; the note is written in the side panel, a page of the extension. Made-up clicks and keys do nothing. |
+| **What is covered** | In words and pictures: what is typed into forms, passwords, card fields, e-mail addresses, phone numbers, street addresses, card numbers, keys, IP addresses, messages on our mail and message pages, and every frame it cannot read. The writer can uncover one thing at a time. |
+| **Where notes are** | In this browser only (IndexedDB of the extension), 30 days after the last change, 200 at most. Nothing is sent. |
+| **Layout** | `lib/` (covering, sites, the note, the prompt, pictures), `page/` (the layer and what it reads), `panel/`, `background.js`. `lib/sites.js` is made from openvibe-contracts by `scripts/workbench-sites.js`. |
+| **Tests** | `npm test -- workbench`: without a browser, in a real Chrome and in a real Firefox. |
+
 ## Before a store release (for the lead)
 
 1. **OpenVibe.Coupons is already public** (see its README; live at `https://openvibe.coupons` since

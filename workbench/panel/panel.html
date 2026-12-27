@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenVibe Workbench</title>
+<link rel="stylesheet" href="../../panel.css">
+<link rel="stylesheet" href="panel.css">
+</head>
+<body class="wb">
+<header class="wb-head">
+  <h1>Workbench</h1>
+  <p id="site" class="wb-site"></p>
+  <button type="button" id="all" class="wb-icon" aria-label="All notes on this device" title="All notes on this device"></button>
+  <button type="button" id="own" class="wb-icon" aria-label="Open in its own window" title="Open in its own window, so the page keeps its full width"></button>
+</header>
+<main id="main" aria-live="off"></main>
+<p id="say" class="wb-say" role="status" aria-live="polite"></p>
+<footer id="foot" class="wb-foot" hidden></footer>
+<script src="../lib/scrub.js"></script>
+<script src="../lib/sites.js"></script>
+<script src="../lib/note.js"></script>
+<script src="../lib/prompt.js"></script>
+<script src="../lib/keep.js"></script>
+<script src="../lib/shoot.js"></script>
+<script src="icons.js"></script>
+<script src="panel.js"></script>
+</body>
+</html>

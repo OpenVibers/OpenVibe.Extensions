@@ -13,16 +13,22 @@
  *     a development build whose API origin (lib/config.js), host permission and CSP connect-src
  *     are rewritten together. Only https origins, or http://localhost / http://127.0.0.1.
  *
+ *   node scripts/pack.js --staff                  → dist/openvibe-companion-staff-<version>-chrome.zip and -firefox.zip, and
+ *                                                   the same unpacked in dist/staff-chrome and dist/staff-firefox: the
+ *     Companion with the Workbench (workbench/, for our staff). The store zips never hold it: they are made of browser/
+ *     alone, and a store build that finds any of it stops.
+ *
  * The permission audit (scripts/audit.js) runs on the files that go into the zip; a failure stops
  * the build. Entries are sorted and dated 1980-01-01 so the same tree gives the same bytes.
  */
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
-const { auditDir } = require('./audit');
+const { auditDir, auditStaff } = require('./audit');
 
 const ROOT = path.join(__dirname, '..');
 const SRC = path.join(ROOT, 'browser');
+const WORKBENCH = path.join(ROOT, 'workbench');
 const DEFAULT_ORIGIN = 'https://openvibe.coupons';
 
 const CRC_TABLE = new Uint32Array(256).map((_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
@@ -105,7 +111,22 @@ function sourceFiles(apiOrigin) {
     return files;
 }
 
-function build({ api = DEFAULT_ORIGIN, outDir = path.join(ROOT, 'dist'), target = null } = {}) {
+/** The Workbench put into the Companion: its files, its shortcut, its button in the popup, its part of the background. */
+function addWorkbench(files) {
+    for (const f of listFiles(WORKBENCH)) files.set(`workbench/${f}`, fs.readFileSync(path.join(WORKBENCH, f)));
+    files.set('background-staff.js', Buffer.from("import './background.js';\nimport './workbench/background.js';\n"));
+    const m = JSON.parse(files.get('manifest.json'));
+    m.name = 'OpenVibe Companion (staff)';
+    m.commands = { 'open-workbench': { suggested_key: { default: 'Alt+Shift+M' }, description: 'Open or close the Workbench on this tab' } };
+    if (m.background.service_worker) m.background.service_worker = 'background-staff.js'; else m.background.scripts = ['background-staff.js'];
+    files.set('manifest.json', Buffer.from(JSON.stringify(m, null, 2) + '\n'));
+    const popup = files.get('popup.html').toString('utf8');
+    files.set('popup.html', Buffer.from(popup.replace('</body>', '<script src="workbench/lib/open.js"></script>\n<script src="workbench/popup-button.js"></script>\n</body>')));
+}
+
+function build({ api = DEFAULT_ORIGIN, outDir = path.join(ROOT, 'dist'), target = null, staff = false, testAccess = false } = {}) {
+    if (staff && !target) throw new Error('a staff build is for one browser');
+    if (testAccess && (!staff || path.resolve(outDir).startsWith(ROOT))) throw new Error('test access is for a staff build in a test folder');
     if (!/^https:\/\/[a-z0-9.-]+(:\d+)?$/.test(api) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(api)) {
         throw new Error('--api must be an https origin, or http://localhost / http://127.0.0.1 for development');
     }
@@ -118,8 +139,19 @@ function build({ api = DEFAULT_ORIGIN, outDir = path.join(ROOT, 'dist'), target 
         if (audit.problems.length) throw new Error(`permission audit failed:\n  - ${audit.problems.join('\n  - ')}`);
         const version = audit.manifest.version;
         if (target) forTarget(files, target);
+        if (staff) {
+            addWorkbench(files);
+            const problems = auditStaff(files);
+            if (problems.length) throw new Error(`the staff build failed its audit:\n  - ${problems.join('\n  - ')}`);
+            if (testAccess) {   // a test has no person to press the shortcut, which is what lets a real build onto a tab
+                const m = JSON.parse(files.get('manifest.json')); m.host_permissions.push('<all_urls>'); m.name += ' TEST'; files.set('manifest.json', Buffer.from(JSON.stringify(m, null, 2) + '\n'));
+            }
+            const dir = path.join(outDir, `staff-${target}`);
+            fs.rmSync(dir, { recursive: true, force: true });
+            for (const [name, data] of files) { fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true }); fs.writeFileSync(path.join(dir, name), data); }
+        } else if ([...files.keys()].some((f) => /workbench|staff/i.test(f)) || /workbench/i.test(files.get('manifest.json'))) throw new Error('the Workbench is for staff: it must not be in this build');
         fs.mkdirSync(outDir, { recursive: true });
-        const out = path.join(outDir, `openvibe-companion-${version}${api === DEFAULT_ORIGIN ? '' : '-dev'}${target ? '-' + target : ''}.zip`);
+        const out = path.join(outDir, `openvibe-companion-${staff ? 'staff-' : ''}${version}${api === DEFAULT_ORIGIN ? '' : '-dev'}${target ? '-' + target : ''}.zip`);
         fs.writeFileSync(out, zip([...files].map(([name, data]) => ({ name, data }))));
         return { out, files: [...files.keys()], origin: api, target };
     } finally {
@@ -130,7 +162,7 @@ function build({ api = DEFAULT_ORIGIN, outDir = path.join(ROOT, 'dist'), target 
 if (require.main === module) {
     const i = process.argv.indexOf('--api');
     try {
-        const runs = process.argv.includes('--stores') ? [{ target: 'chrome' }, { target: 'firefox' }]
+        const runs = process.argv.includes('--staff') ? [{ target: 'chrome', staff: true }, { target: 'firefox', staff: true }] : process.argv.includes('--stores') ? [{ target: 'chrome' }, { target: 'firefox' }]
             : [{ api: i > -1 ? String(process.argv[i + 1] || '').replace(/\/+$/, '') : DEFAULT_ORIGIN }];
         for (const opts of runs) {
             const r = build(opts);
@@ -142,4 +174,4 @@ if (require.main === module) {
     }
 }
 
-module.exports = { build, zip, crc32, forTarget, sourceFiles };
+module.exports = { build, zip, crc32, forTarget, sourceFiles, addWorkbench };
