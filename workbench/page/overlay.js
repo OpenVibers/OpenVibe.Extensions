@@ -117,13 +117,15 @@
     const over = shape('path', { fill: 'rgba(225,29,72,.10)', stroke: INK, 'stroke-width': 1.5, 'stroke-dasharray': '5 3' });
     const label = chip({ background: '#111827', 'border-radius': '6px', padding: '3px 7px', font: '600 11px/1.35 ui-monospace, monospace' });
     const pencil = { halo: shape('path', { fill: 'none', stroke: HALO, 'stroke-width': 5.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }), ink: shape('path', { fill: 'none', stroke: INK, 'stroke-width': 2.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }) };
+    let problemPreview = null, problemRows = [], problemAddress = null;
     function drawTools() {
         const d = draft && draft.pts.length > 1 ? outline(draft.kind, draft.kind === 'box' ? boxOf(draft.pts) : { pts: draft.kind === 'arrow' ? [draft.pts[0], draft.pts[draft.pts.length - 1]] : draft.pts }) : '';
         pencil.halo.setAttribute('d', d); pencil.ink.setAttribute('d', d);
-        if (!hover || !hover.isConnected || tool !== 'element' || shooting) { over.setAttribute('d', ''); gone(label); return; }
-        const r = hover.getBoundingClientRect();
+        const shown = tool === 'element' ? hover : !tool && problemAddress === location.href ? problemPreview : null;
+        if (!shown || !shown.isConnected || shooting) { over.setAttribute('d', ''); gone(label); return; }
+        const r = shown.getBoundingClientRect();
         over.setAttribute('d', `M${r.left} ${r.top}h${r.width}v${r.height}h${-r.width}Z`);
-        label.textContent = `${D.nameOf(hover).slice(0, 60)}  ${Math.round(r.width)} x ${Math.round(r.height)}`;
+        label.textContent = problemPreview === shown && !tool ? 'Layout problem' : `${D.nameOf(shown).slice(0, 60)}  ${Math.round(r.width)} x ${Math.round(r.height)}`;
         put(label, Math.max(4, Math.min(innerWidth - label.offsetWidth - 4, r.left)), r.top > 30 ? r.top - 26 : Math.min(innerHeight - 26, r.bottom + 6));
     }
     const boxOf = (pts) => { const a = pts[0], b = pts[pts.length - 1]; return { x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]), w: Math.abs(a[0] - b[0]), h: Math.abs(a[1] - b[1]) }; };
@@ -178,7 +180,7 @@
         }
         return [...found.keys()].slice(0, 8).map((el) => ({ name: D.nameOf(el), selector: D.selectorOf(el) }));
     }
-    function add(kind, el, g) {
+    function add(kind, el, g, notify = true) {
         const r = el.getBoundingClientRect(), rel = (p) => [p[0] - r.left, p[1] - r.top];
         const m = { id: `m${Date.now().toString(36)}${++count}`, kind, el, selector: D.selectorOf(el), aw: r.width, ah: r.height, n: 0, words: '', shown: false, lost: false,
             g: !g ? {} : g.pts ? { pts: g.pts.map(rel) } : { x: g.x - r.left, y: g.y - r.top, w: g.w, h: g.h } };
@@ -186,7 +188,9 @@
         const on = D.element(el, allow.words, allow.els);
         if (movement) { const observed = movement.facts(el); if (observed.length) on.motion = observed; }
         if (kind === 'box') { on.inside = within(g); const r2 = g; on.drawn = { x: Math.round(r2.x + scrollX), y: Math.round(r2.y + scrollY), width: Math.round(r2.w), height: Math.round(r2.h) }; on.rect = on.drawn; }
-        say({ ev: 'mark', mark: { id: m.id, kind, on, geo: { g: m.g, aw: r.width, ah: r.height } } });
+        const mark = { id: m.id, kind, on, geo: { g: m.g, aw: r.width, ah: r.height } };
+        if (notify) say({ ev: 'mark', mark });
+        return mark;
     }
 
     const mine = (e) => e.isTrusted && !dead;
@@ -244,7 +248,7 @@
     }
     addEventListener('keydown', keys, true);
     addEventListener('keyup', keys, true);
-    function use(t) { tool = t; hover = null; draft = null; lifted = null; style(layer, { display: t ? 'block' : 'none' }); if (t) settle(); }
+    function use(t) { tool = t; hover = null; problemPreview = null; draft = null; lifted = null; style(layer, { display: t ? 'block' : 'none' }); if (t) settle(); }
 
     // ── Pictures ────────────────────────────────────────────────────────────────────────────────────────────────────
     const still = () => new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 60))); });
@@ -292,9 +296,33 @@
     }
     function restore(s) { if (s.value) s.el.style.setProperty('visibility', s.value, s.rank); else s.el.style.removeProperty('visibility'); }
 
+    function problemAt(c) {
+        const found = problemAddress === location.href && problemRows.find(x => x.kind === c.kind && x.selector === c.selector);
+        if (!found || !found.el?.isConnected || D.find(found.selector) !== found.el) throw new Error('That place has changed. Find problems again.');
+        return found;
+    }
+
     // ── What the panel may ask ──────────────────────────────────────────────────────────────────────────────────────
     const asks = {
         hello: () => ({ page: D.page(allow.words), covers: scan() }),
+        problems: () => {
+            problemPreview = null;
+            const rows = root.OVWbProblems.find();
+            problemAddress = location.href;
+            problemRows = rows.map(row => ({ ...row, el: D.find(row.selector) }));
+            return { problems: rows };
+        },
+        problemShow: (c) => {
+            const p = problemAt(c);
+            problemPreview = p.el;
+            p.el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+            return {};
+        },
+        problemMark: (c) => {
+            const p = problemAt(c);
+            problemPreview = null;
+            return { mark: add('element', p.el, null, false), words: p.words };
+        },
         tool: (c) => { use(['element', 'box', 'arrow', 'draw', 'pin', 'words', 'shot'].includes(c.tool) ? c.tool : null); return {}; },
         set: (c) => {
             const want = new Map((c.marks || []).map((m) => [m.id, m]));

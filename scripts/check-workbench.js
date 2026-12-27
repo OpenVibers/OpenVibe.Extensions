@@ -11,12 +11,14 @@
  * test/workbench-browser.test.js runs it when a Chrome is installed and says so when it is not.
  */
 const fs = require('fs');
+const assert = require('node:assert/strict');
 const http = require('http');
 const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 const { build } = require('./pack');
 const motionFixture = require('./workbench-motion-fixture');
+const { PAGE: PROBLEMS } = require('./workbench-problems-fixture');
 
 const CHROME = process.env.CHROME || ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find((p) => fs.existsSync(p));
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -105,15 +107,17 @@ async function main() {
         if (req.url === '/motion.css') { res.writeHead(200, { 'Content-Type': 'text/css' }); return res.end(motionFixture.CSS); }
         if (req.url === '/motion') { res.writeHead(200, { 'Content-Type': 'text/html', 'Content-Security-Policy': "default-src 'self'; script-src 'unsafe-inline'" }); return res.end(motionFixture.PAGE); }
         if (req.url.startsWith('/css/video.css')) { res.writeHead(200, { 'Content-Type': 'text/css' }); return res.end(CSS); }
-        res.writeHead(200, { 'Content-Type': 'text/html', 'Content-Security-Policy': "default-src 'self'; script-src 'unsafe-inline'; frame-src *" });
+        // The layout examples are styled in the page itself: without style-src their CSS is refused and nothing is laid out as meant.
+        res.writeHead(200, { 'Content-Type': 'text/html', 'Content-Security-Policy': `default-src 'self'; script-src 'unsafe-inline'; frame-src *${req.url === '/problems' ? "; style-src 'unsafe-inline'" : ''}` });
         if (String(req.headers.host).startsWith('openvibe.email')) return res.end(MAILBOX);
+        if (req.url === '/problems') return res.end(PROBLEMS);
         return res.end(req.url === '/frame' ? '<p>Card 4242 4242 4242 4242</p>' : PAGE);
     });
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
     const port = server.address().port;
     build({ staff: true, target: 'chrome', outDir: tmp, testAccess: true });
-    const proc = spawn(CHROME, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--no-sandbox', '--enable-unsafe-extension-debugging', '--window-size=1280,860', '--disable-features=HttpsUpgrades,HttpsFirstBalancedMode,HttpsFirstBalancedModeAutoEnable,HttpsFirstModeV2',
-        `--host-resolver-rules=MAP ${HOST} 127.0.0.1:${port}, MAP pay.example.com 127.0.0.1:${port}, MAP openvibe.email 127.0.0.1:${port}`, `--user-data-dir=${path.join(tmp, 'profile')}`, '--remote-debugging-port=0', 'about:blank'], { stdio: 'ignore' });
+    const proc = spawn(CHROME, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--no-sandbox', '--no-proxy-server', '--disable-background-networking', '--enable-unsafe-extension-debugging', '--window-size=1280,860', '--disable-features=HttpsUpgrades,HttpsFirstBalancedMode,HttpsFirstBalancedModeAutoEnable,HttpsFirstModeV2',
+        `--host-resolver-rules=MAP ${HOST} 127.0.0.1:${port}, MAP pay.example.com 127.0.0.1:${port}, MAP openvibe.email 127.0.0.1:${port}, MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1`, `--user-data-dir=${path.join(tmp, 'profile')}`, '--remote-debugging-port=0', 'about:blank'], { stdio: 'ignore' });
     const open = [], failures = [], seen = {};
     const expect = (ok, why) => { if (!ok) failures.push(why); };
     try {
@@ -122,7 +126,7 @@ async function main() {
         const browser = cdp((await get('/json/version')).webSocketDebuggerUrl); await browser.ready; open.push(browser);
         let ext;
         try { ext = (await browser.send('Extensions.loadUnpacked', { path: path.join(tmp, 'staff-chrome') })).id; } catch (e) {
-            if (/method|not available|not found|unsupported/i.test(e.message)) return { skipped: `this Chrome cannot load an unpacked extension over CDP (${e.message})` };
+            if (/method|not available|not found|wasn't found|unsupported/i.test(e.message)) return { skipped: `this Chrome cannot load an unpacked extension over CDP (${e.message})` };
             throw e;
         }
         const attach = async (id) => { const t = (await get('/json/list')).find((x) => x.id === id), c = cdp(t.webSocketDebuggerUrl); await c.ready; open.push(c); await c.send('Runtime.enable'); await c.send('Page.enable'); return c; };
@@ -139,10 +143,10 @@ async function main() {
         await panel.send('Log.enable'); panel.on('Log.entryAdded', ({ entry }) => { if (entry.level === 'error' && !/status of 503/.test(entry.text)) bad.push(entry.text); });   // 503: the stand-in for Codes is told to be busy once
         // Nobody asks the real sites here: Codes is the stand-in above, everything else gets nothing.
         const shared = codes();
-        const standIn = (t) => { t.on('Fetch.requestPaused', (p) => { const [status, body] = p.request.url.startsWith('https://openvibe.codes/api/v1/workbench') ? shared.answer(p.request) : [500, {}];
-            t.send('Fetch.fulfillRequest', { requestId: p.requestId, responseCode: status, responseHeaders: [{ name: 'Content-Type', value: 'application/json' }, { name: 'Access-Control-Allow-Origin', value: '*' }, { name: 'Access-Control-Allow-Headers', value: '*' }, { name: 'Access-Control-Allow-Methods', value: '*' }], body: Buffer.from(JSON.stringify(body)).toString('base64') }).catch(() => {}); });
-            return t.send('Fetch.enable', { patterns: [{ urlPattern: 'https://*' }] }); };
-        await standIn(panel);
+        const stand = async (c) => { c.on('Fetch.requestPaused', (p) => { const [status, body] = p.request.url.startsWith('https://openvibe.codes/api/v1/workbench') ? shared.answer(p.request) : [500, {}];
+            c.send('Fetch.fulfillRequest', { requestId: p.requestId, responseCode: status, responseHeaders: [{ name: 'Content-Type', value: 'application/json' }, { name: 'Access-Control-Allow-Origin', value: '*' }, { name: 'Access-Control-Allow-Headers', value: '*' }, { name: 'Access-Control-Allow-Methods', value: '*' }], body: Buffer.from(JSON.stringify(body)).toString('base64') }).catch(() => {}); });
+            await c.send('Fetch.enable', { patterns: [{ urlPattern: 'https://*' }] }); };
+        await stand(panel);
         await until('the tools', () => run(panel, 'document.querySelectorAll(".wb-tool:not(:disabled)").length === 6'));
         await run(sw, `chrome.tabs.update(${tab}, { active: true })`);
 
@@ -308,6 +312,65 @@ async function main() {
         await browser.send('Target.closeTarget', { targetId: (await get('/json/list')).find((t) => t.url.includes('panel/panel.html')).id });
         await until('the page to be left alone', () => run(page, 'document.querySelectorAll("[popover]").length === 0'), 6000);
         expect(!bad.length, `the panel had errors: ${bad.join(' | ')}${shared.missed ? ` (asked for what is not there: ${shared.missed.join(', ')})` : ''}`);
+        // Find problems in the extension's isolated, already authorized tab; no page words or account values returned.
+        const probId = (await browser.send('Target.createTarget', { url: `http://${HOST}/problems` })).targetId;
+        const prob = await attach(probId);
+        await until('the layout examples', () => run(prob, 'document.querySelector("#many")?.children.length === 5000'));
+        const probTab = await run(sw, `chrome.tabs.query({ url: 'http://${HOST}/problems' }).then(t=>t[0].id)`);
+        const report = async (width, coarse = false) => {
+            await prob.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: false });
+            await prob.send('Emulation.setTouchEmulationEnabled', { enabled: coarse, maxTouchPoints: 1 });
+            await pause(300);
+            const before = await run(prob, 'JSON.stringify([document.documentElement.scrollWidth,document.querySelector("#many").children.length])');
+            const out = await run(sw, `chrome.scripting.executeScript({target:{tabId:${probTab}},func:()=>{const t=performance.now();const problems=OVWbProblems.find();return {problems,ms:performance.now()-t}}}).then(r=>r[0].result)`);
+            const pairs = out.problems.map(x=>[x.kind,x.selector]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
+            const expected = [['cut-off','#cut'],['cut-off','#vertical'],['cut-off','#shadow-surface >>> #shadow-cut'],['too-wide','#too-wide'],...(width===390?[['too-wide','#overflow-address']]:[]),...(width<700||coarse?[['too-small','#tiny']]:[])].sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
+            expect(JSON.stringify(pairs)===JSON.stringify(expected), `${width}px ${coarse?'coarse':'fine'}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(pairs)}`);
+            expect(out.ms < 500, `${width}px: 5000 elements took ${out.ms.toFixed(1)}ms`);
+            expect(out.problems.every(x=>x.rect && x.rect.width>0 && x.rect.height>0 && typeof x.words==='string' && x.words.length>0), 'problem names and page rectangles are missing');
+            expect(before===await run(prob, 'JSON.stringify([document.documentElement.scrollWidth,document.querySelector("#many").children.length])'), 'diagnostic changed the page');
+            console.log(`workbench problems: ${width}px ${coarse?'coarse':'fine'}, ${pairs.length} findings, ${out.ms.toFixed(1)}ms`);
+            return out;
+        };
+        // The scanner first, in the same world the panel puts it in; the page ends at 390 px and keeps that size, so the panel
+        // that opens next is not told of a new size while its list is shown (a new size rightly clears what was found).
+        await run(sw, `chrome.scripting.executeScript({ target: { tabId: ${probTab} }, files: ['/workbench/lib/scrub.js', '/workbench/page/describe.js', '/workbench/page/problems.js'] }).then(() => true)`);
+        seen.problems = [await report(390), await report(1280), await report(1280,true)];
+        await report(390);
+        // Still signed in from above: this panel, too, asks only the stand-in for Codes, from its first request on.
+        const problemPanelId = (await browser.send('Target.createTarget', { url: 'about:blank', newWindow: true, width: 420, height: 860 })).targetId;
+        const pp = await attach(problemPanelId); await stand(pp);
+        await pp.send('Page.navigate', { url: `chrome-extension://${ext}/workbench/panel/panel.html?tab=${probTab}&own=1` });
+        await until('the layout panel', () => run(pp, 'document.querySelectorAll(".wb-tool:not(:disabled)").length === 6'));
+        const foundButton = await run(pp, '!!document.querySelector("#find-problems")');
+        expect(foundButton, 'Find problems is not present in the mounted panel');
+        if (!foundButton) return { failures, seen };
+        await run(pp, 'document.querySelector("#find-problems").click()');
+        await until('the diagnostic list', () => run(pp, 'document.querySelectorAll(".wb-problem").length===6')).catch(async (e) => { throw new Error(`${e.message}: ${await run(pp, 'document.body.innerText.slice(0, 600)')}`); });
+        await run(pp, 'document.querySelector(".wb-problem .wb-problem-show").click()');
+        await pause(250);
+        expect(await run(pp, 'document.querySelectorAll("[data-mark]").length')===0, 'show alone made a permanent mark');
+        const sameBefore = shared.asked.filter((a) => a === 'POST /same').length;
+        await run(pp, 'document.querySelector(".wb-problem .wb-problem-mark").click()');
+        await until('the first diagnostic mark', () => run(pp, 'document.querySelectorAll("[data-mark]").length===1'));
+        // A problem made a mark like any other: Codes is asked whether somebody marked the same thing already.
+        await until('who marked the problem before', () => shared.asked.filter((a) => a === 'POST /same').length > sameBefore, 4000).catch(() => expect(false, 'a problem marked was not looked up at Codes like any other mark'));
+        expect(await run(pp, 'document.querySelector("[data-mark] textarea").value.length>0'), 'the diagnostic words did not go into the mark');
+        await run(pp, 'document.querySelector("#mark-problems").click()');
+        await until('all diagnostic marks', () => run(pp, 'document.querySelectorAll("[data-mark]").length===6'));
+        expect(await run(pp, 'document.querySelectorAll(".wb-problem-mark:not(:disabled)").length')===0, 'already marked problems can be added twice');
+        if (shots) {
+            fs.mkdirSync(shots,{recursive:true});
+            await run(pp, 'document.querySelector("#find-problems").scrollIntoView({block:"center"})');
+            await pause(250);
+            const shot = await pp.send('Page.captureScreenshot',{format:'png'});
+            fs.writeFileSync(path.join(shots,'problems-panel.png'),Buffer.from(shot.data,'base64'));
+            const marked = await prob.send('Page.captureScreenshot',{format:'png'});
+            fs.writeFileSync(path.join(shots,'problems-page.png'),Buffer.from(marked.data,'base64'));
+        }
+        await browser.send('Target.closeTarget', { targetId: problemPanelId });
+        await browser.send('Target.closeTarget', { targetId: probId });
+
         // The motion page is about this device only: signed out again, and its panel too asks only the stand-in.
         await run(sw, `chrome.storage.session.remove('dockAccess').then(() => true)`);
         const url = `http://127.0.0.1:${port}/motion`;
@@ -315,7 +378,7 @@ async function main() {
         await until('the motion fixture', () => run(motionPage, 'typeof motionStatus === "function"'));
         const motionTab = await run(sw, `chrome.tabs.query({ url: ${JSON.stringify(url)} }).then(t => t[0].id)`);
         const motionPanelId = (await browser.send('Target.createTarget', { url: `chrome-extension://${ext}/workbench/panel/panel.html?tab=${motionTab}&own=1`, newWindow: true, width: 420, height: 860 })).targetId;
-        const motionPanel = await attach(motionPanelId); await standIn(motionPanel);
+        const motionPanel = await attach(motionPanelId); await stand(motionPanel);
         await run(sw, `chrome.tabs.update(${motionTab}, { active: true })`);
         seen.motion = await motionFixture.exercise({
             page: expr => run(motionPage, expr), panel: expr => run(motionPanel, expr),
@@ -331,13 +394,116 @@ async function main() {
     }
 }
 
-module.exports = { main };
+// Dedicated local-only mounted layout lane. Also runs when Chrome is a headless shell, which has no extension API.
+// The full extension lane above proves the real panel's wired port; this lane proves actual layout/geometry and the
+// panel view's ordinary mark decisions through a fixture interface, never on a real tab or with any real page data.
+async function problemsOnly() {
+    if (!CHROME) return { skipped: 'no Chrome or Chromium installed (set CHROME)' };
+    const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'ov-problems-')), root=path.join(__dirname,'..'), open=[];
+    const server=http.createServer((_req,res)=>{res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end(PROBLEMS);});
+    await new Promise(r=>server.listen(0,'127.0.0.1',r));
+    const proc=spawn(CHROME,['--headless=new','--no-sandbox','--disable-gpu','--no-first-run','--no-proxy-server','--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1','--window-size=1280,860',`--user-data-dir=${path.join(tmp,'profile')}`,'--remote-debugging-port=0','about:blank'],{stdio:'ignore'});
+    const shots=process.env.OV_SHOTS;
+    try {
+        const dev=await until('Chrome',()=>{try{return fs.readFileSync(path.join(tmp,'profile','DevToolsActivePort'),'utf8').split('\n')[0];}catch{return null;}},15000);
+        const get=async p=>(await fetch(`http://127.0.0.1:${dev}${p}`)).json();
+        const browser=cdp((await get('/json/version')).webSocketDebuggerUrl);await browser.ready;open.push(browser);
+        const attach=async url=>{const id=(await browser.send('Target.createTarget',{url})).targetId,t=(await get('/json/list')).find(x=>x.id===id),c=cdp(t.webSocketDebuggerUrl);await c.ready;open.push(c);await c.send('Runtime.enable');await c.send('Page.enable');return c;};
+        const page=await attach(`http://127.0.0.1:${server.address().port}/problems`);
+        await until('5000 layout elements',()=>run(page,'document.querySelector("#many")?.children.length === 5000'));
+        for(const file of ['lib/scrub.js','page/describe.js','page/problems.js']) {
+            const f=path.join(root,'workbench',file);
+            assert.ok(fs.existsSync(f), 'Find problems scanner is absent on the mounted fixture');
+            await run(page,fs.readFileSync(f,'utf8'));
+        }
+        const seen=[];
+        for(const [width,coarse] of [[390,false],[1280,false],[1280,true],[390,false]]) {
+            await page.send('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:false});
+            await page.send('Emulation.setTouchEmulationEnabled',{enabled:coarse,maxTouchPoints:1});
+            await pause(150);
+            const v=await run(page,`(() => {const before=[document.documentElement.scrollWidth,document.querySelector('#many').children.length,document.body.childElementCount];
+                const t=performance.now(),problems=OVWbProblems.find(),ms=performance.now()-t;
+                return {problems,ms,before,after:[document.documentElement.scrollWidth,document.querySelector('#many').children.length,document.body.childElementCount]};})()`);
+            const pairs=v.problems.map(x=>[x.kind,x.selector]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
+            const expected=[['cut-off','#cut'],['cut-off','#vertical'],['cut-off','#shadow-surface >>> #shadow-cut'],['too-wide','#too-wide'],...(width===390?[['too-wide','#overflow-address']]:[]),...(width<700||coarse?[['too-small','#tiny']]:[])].sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
+            const address=await run(page,`(() => {const el=document.querySelector('#overflow-address'), range=document.createRange();range.selectNodeContents(el);return {box:el.getBoundingClientRect().right,text:range.getBoundingClientRect().right,viewport:document.documentElement.clientWidth,page:document.documentElement.scrollWidth};})()`);
+            if(width===390) {
+                assert.ok(address.box <= address.viewport && address.text - address.viewport >= 245 && address.text - address.viewport <= 275, 'the paragraph fits but the address extends about 260px beyond the screen: '+JSON.stringify(address));
+                assert.ok(address.page >= Math.round(address.text), 'the address makes the document wider');
+            }
+            console.log(`workbench problems: ${width}px ${coarse?'coarse':'fine'}, ${pairs.length} findings, ${v.ms.toFixed(1)}ms: ${JSON.stringify(pairs)}; address ${JSON.stringify(address)}`);
+            assert.deepEqual(pairs,expected);
+            if(width===390) assert.ok(v.problems.find(p=>p.selector==='#overflow-address').words.includes(`${Math.round(address.text-address.viewport)} px`), 'report the real text overflow, not the paragraph width');
+            assert.ok(v.ms<500,`5000 elements took ${v.ms.toFixed(1)}ms`);
+            assert.deepEqual(v.before,v.after,'diagnosis changed the page');
+            assert.ok(v.problems.every(x=>x.rect&&x.rect.width>0&&x.rect.height>0&&x.words.length>0));
+            seen.push(v);
+        }
+        // The ordinary overlay view is loaded on this local fixture with a mock panel interface, never real extension access.
+        await run(page,`(() => {
+            let connected, listen, pending, events=[];
+            window.browser={runtime:{id:'layout-fixture',onConnect:{addListener(fn){connected=fn;},removeListener(){}}}};
+            window.layoutPort={open(){connected({name:'ov-workbench',sender:{id:'layout-fixture'},onMessage:{addListener(fn){listen=fn;}},onDisconnect:{addListener(){}},postMessage(v){if(v.re){pending(v);}else events.push(v);}});},
+                ask(what,more={}){return new Promise(r=>{pending=r;listen({id:1,do:what,...more});});},events};
+        })()`);
+        await run(page,fs.readFileSync(path.join(root,'workbench/page/overlay.js'),'utf8'));
+        await run(page,'layoutPort.open()');
+        const actual=await run(page,`(async()=>{const r=await layoutPort.ask('problems'); const p=r.problems[0];const show=await layoutPort.ask('problemShow',{kind:p.kind,selector:p.selector});
+            const before=layoutPort.events.filter(e=>e.ev==='mark').length;
+            const marks=[];for(const [i,x] of r.problems.entries()){const a=await layoutPort.ask('problemMark',{kind:x.kind,selector:x.selector});if(a.ok)marks.push({id:a.mark.id,n:i+1,words:a.words,selector:a.mark.on.selector});}
+            await layoutPort.ask('set',{marks});return {ok:r.ok,show:show.ok,before,marks};})()`);
+        assert.equal(actual.ok,true);assert.equal(actual.show,true);assert.equal(actual.before,0,'preview created no mark');
+        assert.equal(actual.marks.length,6);assert.equal(actual.marks.every(m=>m.words.includes('px')&&m.selector),true);
+        if(shots){fs.mkdirSync(shots,{recursive:true});await run(page,'scrollTo(0,0)');await pause(300);fs.writeFileSync(path.join(shots,'problems-page.png'),Buffer.from((await page.send('Page.captureScreenshot',{format:'png'})).data,'base64'));}
+        await run(page,'layoutPort.ask("bye")');
+
+        // Actual panel module rendered in a standalone inert page with an in-memory ordinary-note interface.
+        const pp=await attach('about:blank');
+        const html=fs.readFileSync(path.join(root,'browser/panel.css'),'utf8')+'\n'+fs.readFileSync(path.join(root,'workbench/panel/panel.css'),'utf8');
+        await run(pp,`(() => {document.body.className='wb';const style=document.createElement('style');style.textContent=${JSON.stringify(html)};document.head.append(style);const main=document.createElement('main');main.id='main';document.body.append(main);})()`);
+        await run(pp,fs.readFileSync(path.join(root,'workbench/lib/note.js'),'utf8'));
+        await run(pp,fs.readFileSync(path.join(root,'workbench/panel/problems.js'),'utf8'));
+        await run(pp,`(() => {
+            const rows=${JSON.stringify(seen[3].problems)}, note={marks:[]}, calls=[];window.fixture={note,calls,rows};
+            const h=(tag,attrs,...kids)=>{const e=document.createElement(tag);for(const [k,v] of Object.entries(attrs||{})){if(v==null||v===false)continue;if(k.startsWith('on'))e.addEventListener(k.slice(2),v);else e.setAttribute(k,v===true?'':v);}e.append(...kids.flat().filter(x=>x!=null&&x!==false));return e};
+            let current=true;window.fixture.setCurrent=v=>current=v;let count=0;let reply=rows;window.fixture.setRows=v=>reply=v;
+            const draw=()=>document.getElementById('main').replaceChildren(OVWbProblemsPanel.view({h,note,page:{url:'fixture',width:390,height:844},here:true,busy:false,
+            ask:async(what,arg)=>{calls.push({what,arg});return what==='problems'?{problems:reply}:what==='problemMark'?{mark:{id:'fixture-'+(++count)}}:{}},say:()=>{},draw,putDown:()=>{},current:()=>current,
+            add:(m,words)=>{const mark={id:m.id,words};note.marks.push(mark);return mark}}));draw();
+        })()`);
+        await run(pp,'document.querySelector("#find-problems").click()');
+        await until('diagnostic list',()=>run(pp,'document.querySelectorAll(".wb-problem").length===6'));
+        await run(pp,'document.querySelector(".wb-problem-show").click()');
+        assert.equal(await run(pp,'fixture.note.marks.length'),0,'preview is not a mark');
+        assert.equal(await run(pp,'fixture.calls.at(-1).what'),'problemShow');
+        await run(pp,'document.querySelector(".wb-problem-mark").click()');
+        await until('one mark',()=>run(pp,'fixture.note.marks.length===1'));
+        assert.ok(await run(pp,'fixture.note.marks[0].words.includes("px")'));
+        if(shots){
+            fs.mkdirSync(shots,{recursive:true});await pp.send('Emulation.setDeviceMetricsOverride',{width:420,height:860,deviceScaleFactor:1,mobile:false});
+            await pause(150);fs.writeFileSync(path.join(shots,'problems-panel.png'),Buffer.from((await pp.send('Page.captureScreenshot',{format:'png'})).data,'base64'));
+        }
+        // Only the remaining note capacity can be filled; no already marked item is duplicated.
+        await run(pp,'while(fixture.note.marks.length<58)fixture.note.marks.push({id:"old-"+fixture.note.marks.length});document.querySelector("#mark-problems").click()');
+        await until('note cap',()=>run(pp,'fixture.note.marks.length===60'));
+        assert.equal(await run(pp,'fixture.calls.filter(c=>c.what==="problemMark").length'),3);
+        assert.ok(await run(pp,'document.querySelector("#mark-problems").disabled'));
+        await run(pp,'fixture.setRows([]);document.querySelector("#find-problems").click()');
+        await until('empty result',()=>run(pp,'document.querySelector(".wb-problems").textContent.includes("No layout problems found.")'));
+        const capped=await run(page,`(() => {const fragment=document.createDocumentFragment();for(let i=0;i<35;i++){const e=document.createElement('div');e.style.cssText='width:20px;height:24px;overflow:hidden;white-space:nowrap';e.textContent='very long layout text '+('x'.repeat(i));fragment.append(e);}document.body.append(fragment);const p=OVWbProblems.find();return p.length;})()`);
+        assert.equal(capped,30,'only the 30 worst findings are returned');
+        const none=await run(page,`(() => {const button=document.createElement('button');button.style.cssText='width:80px;height:48px';button.textContent='Okay';document.body.replaceChildren(button);return OVWbProblems.find();})()`);
+        assert.deepEqual(none,[],'a sound page has no findings');
+        return {failures:[],seen};
+    } finally {open.forEach(c=>c.close());proc.kill();server.close();await pause(250);fs.rmSync(tmp,{recursive:true,force:true});}
+}
+module.exports = { main, problemsOnly };
 if (require.main === module) {
-    main().then((r) => {
+    (process.argv.includes('--problems-only') ? problemsOnly() : main()).then((r) => {
         if (r.skipped) { console.log(`workbench in Chrome: skipped (${r.skipped})`); return; }
         if (process.env.OV_PROMPT) console.log(r.seen.prompt);
         if (r.failures.length) { console.error(r.failures.join('\n')); process.exit(1); }
-        console.log(`workbench in Chrome: three marks, three pictures (${r.seen.covers.length} things covered) and the prompt; the page saw and heard nothing; ${r.seen.motion.frames} motion frames, redacted and restored`);
+        console.log(process.argv.includes('--problems-only') ? 'workbench problems: mounted layout and panel checks passed' : `workbench in Chrome: three marks, three pictures (${r.seen.covers.length} things covered) and the prompt; the page saw and heard nothing${r.seen.motion ? `; ${r.seen.motion.frames} motion frames, redacted and restored` : ''}`);
         process.exit(0);
     }).catch((e) => { console.error(e); process.exit(1); });
 }

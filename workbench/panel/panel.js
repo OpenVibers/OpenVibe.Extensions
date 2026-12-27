@@ -8,7 +8,7 @@
     const { create, KINDS } = self.OVWbNote, icon = self.OVWbIcon, keep = self.OVWbKeep.open();
     const query = new URLSearchParams(location.search), tabId = Number(query.get('tab')), own = query.get('own') === '1';
     const $ = (id) => document.getElementById(id);
-    const FILES = ['/workbench/lib/scrub.js', '/workbench/page/describe.js', '/workbench/page/motion.js', '/workbench/page/overlay.js'];   // from the root: Firefox reads a plain path from this page's folder
+    const FILES = ['/workbench/lib/scrub.js', '/workbench/page/describe.js', '/workbench/page/motion.js', '/workbench/page/problems.js', '/workbench/page/overlay.js'];   // from the root: Firefox reads a plain path from this page's folder
     const TOOLS = [['element', 'target', 'Pick', 'Press what you mean. Arrow up takes what is round it, Enter marks without a press.'], ['box', 'box', 'Box', 'Drag a box round it.'], ['arrow', 'arrow', 'Arrow', 'Drag from where you like to what you mean.'], ['draw', 'draw', 'Draw', 'Draw a line by hand.'], ['pin', 'pin', 'Pin', 'Press the exact point.'], ['words', 'text', 'Words', 'Press where the words go, then type them here.']];
 
     /** h('button', { class, onclick, … }, child, …): elements, never markup. */
@@ -176,6 +176,8 @@
             h('div', { class: 'wb-shots' }, shot('page', 'window', 'Page'), shot('box', 'scissors', 'A part'), shot('marks', 'camera', 'The marks', !n.marks.length)),
             n.pictures.length ? h('ul', { class: 'wb-pics' }, n.pictures.map((p) => { const img = shared.image(n.id, p, true);
                 return h('li', {}, img, iconButton('trash', `Delete the picture: ${p.name}`, async () => { try { await shared.removePicture(n, p); } catch (err) { say(err.message); return; } n.pictures = n.pictures.filter((x) => x.id !== p.id); changed(); draw(); await keep.removePicture(p.id).catch(() => say('The picture could not be deleted from this device.')); }), iconButton('copy', `Copy the picture: ${p.name}`, () => copyPicture(p.id)), h('span', {}, p.name)); })) : null));
+
+        out.push(self.OVWbProblemsPanel.view({ h, note: n, page, here, busy, ask, say, draw, putDown, current: () => draft.note === n && onThisPage(), add: (m, words) => { if (draft.note !== n || !onThisPage()) return null; const mark = draft.add('element', m.on, { id: m.id, geo: m.geo }); if (mark) { if (!draft.note.page) draft.note.page = page; draft.change(mark.id, { words }); changed(); shared.look(draft.note); } return mark; } }));
 
         const hid = covers.filter((c) => c.covered).length;
         if (covers.length && here) {

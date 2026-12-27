@@ -204,12 +204,20 @@
         return Object.values(best);
     }
 
+    // Both a picked element and Find problems use these same box/overflow/target measurements.
+    function measureWarnings(el, s = getComputedStyle(el), r = el.getBoundingClientRect(), wide = document.documentElement.clientWidth, x = 0) {
+        const cw = el.clientWidth, ch = el.clientHeight, sw = el.scrollWidth, sh = el.scrollHeight;
+        return { r, s, cw, ch, sw, sh, xClip: /hidden|clip|auto|scroll/.test(s.overflowX) && cw && sw > cw + 1,
+            yClip: /hidden|clip/.test(s.overflowY) && ch && sh > ch + 1,
+            outside: Math.max(r.right + x - wide, -r.left - x, 0),
+            target: el.matches('a[href], button, input, select, textarea, [role="button"], [role="link"], summary') && Math.min(r.width, r.height) < 44 && r.width > 0 };
+    }
     function warningsOf(el) {
-        const out = [], s = getComputedStyle(el), r = el.getBoundingClientRect(), wide = document.documentElement.clientWidth;
-        if (/hidden|clip|auto|scroll/.test(s.overflowX) && el.scrollWidth > el.clientWidth + 1 && el.clientWidth) out.push(`its content is ${el.scrollWidth} px wide in a box of ${el.clientWidth} px`);
-        if (/hidden|clip/.test(s.overflowY) && el.scrollHeight > el.clientHeight + 1 && el.clientHeight) out.push(`its content is ${el.scrollHeight} px high in a box of ${el.clientHeight} px`);
-        if (r.right > wide + 1 || r.left < -1) out.push(`it reaches ${Math.round(Math.max(r.right - wide, -r.left))} px past the edge of the screen`);
-        if (el.matches('a, button, input, select, [role="button"]') && Math.min(r.width, r.height) < 44 && r.width) out.push(`a finger's target of ${Math.round(r.width)} x ${Math.round(r.height)} px (44 is the least)`);
+        const out = [], m = measureWarnings(el), r = m.r;
+        if (m.xClip) out.push(`its content is ${m.sw} px wide in a box of ${m.cw} px`);
+        if (m.yClip) out.push(`its content is ${m.sh} px high in a box of ${m.ch} px`);
+        if (m.outside > 1) out.push(`it reaches ${Math.round(m.outside)} px past the edge of the screen`);
+        if (m.target) out.push(`a finger's target of ${Math.round(r.width)} x ${Math.round(r.height)} px (44 is the least)`);
         return out;
     }
 
@@ -279,6 +287,6 @@
         return out;
     }
 
-    const api = { at, element, find, page, secrets, nameOf, selectorOf, ours: null };   // ours: the layer the marks are drawn in, no neighbour of anything
+    const api = { at, element, find, page, secrets, nameOf, selectorOf, measureWarnings, ours: null };   // ours: the layer the marks are drawn in, no neighbour of anything
     root.OVWbDescribe = api;
 })(globalThis);
