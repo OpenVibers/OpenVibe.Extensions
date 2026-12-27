@@ -31,7 +31,7 @@ const PAGE = `<!doctype html><html data-theme="dark" lang="en"><head><title>ROBO
 <div class="row"><button id="one">Share</button><button id="two">Save</button></div>
 <p class="who">Write to ${MAIL} or call +1 (206) 555-0199.</p>
 <div class="card" data-ov-private><b>Account</b> ${PRIVATE}</div>
-<form><input name="q" value="${SECRET}"><input type="password" value="hunter2hunter2"><textarea>${SECRET}</textarea></form>
+<form><input name="q" id="labelled" placeholder="${MAIL}" value="${SECRET}"><input type="password" value="hunter2hunter2"><textarea>${SECRET}</textarea></form>
 <div class="scroller"><p>First</p><p id="deep">Second</p><p>Third</p></div>
 <iframe src="http://pay.example.com/frame" width="200" height="60"></iframe><div class="long"></div><p id="end">The end</p></main><footer class="bar">Fixed bar</footer>
 <script>
@@ -185,6 +185,10 @@ async function main() {
 
         // The mark goes where its element goes, also inside a list that scrolls by itself.
         await run(page, 'scrollTo(0, 300)'); await pause(150); await pic(page, 'scrolled'); await run(page, 'scrollTo(0, 0)');
+
+        // A field is named by its label, and a label can hold somebody's address.
+        const named = await run(sw, `chrome.scripting.executeScript({ target: { tabId: ${tab} }, func: () => OVWbDescribe.element(document.querySelector('#labelled'), new Set()).text }).then((r) => r[0].result)`);
+        expect(/covered: email/.test(named) && !named.includes(MAIL) && !named.includes(SECRET), `a marked field says: ${named}`);
 
         // The prompt.
         await run(panel, `navigator.clipboard.writeText = (t) => { window.copied = t; return Promise.resolve(); }; document.querySelector('#copy').click()`);

@@ -108,9 +108,10 @@
         return scrub.line(scrub.text(s, allow), 300);
     }
 
-    function field(el) {
+    /** A field says what it is, never what is in it; its label or its example can hold somebody's address too. */
+    function field(el, allow) {
         const label = el.labels && el.labels[0] ? el.labels[0].textContent : el.getAttribute('aria-label') || el.placeholder || el.name || '';
-        return `a ${el.localName === 'input' ? `${el.type} field` : el.localName === 'select' ? 'list' : 'text field'}${label ? ` "${scrub.line(label, 60)}"` : ''}`;
+        return `a ${el.localName === 'input' ? `${el.type} field` : el.localName === 'select' ? 'list' : 'text field'}${label ? ` "${scrub.line(scrub.text(label, allow), 60)}"` : ''}`;
     }
 
     const pen = (() => { const c = document.createElement('canvas'); c.width = c.height = 1; return c.getContext('2d', { willReadFrequently: true }); })();
@@ -217,7 +218,7 @@
         const label = scrub.line(scrub.text(el.getAttribute('aria-label') || el.getAttribute('alt') || el.getAttribute('title') || '', allow), 80);
         return {
             name: nameOf(el), selector: selectorOf(el), role: el.getAttribute('role') || '',
-            text: typed ? field(el) : textOf(el, allow, open) || label,
+            text: typed ? field(el, allow) : textOf(el, allow, open) || label,
             rect: { x: round(r.left + scrollX), y: round(r.top + scrollY), width: round(r.width), height: round(r.height) },
             look: lookOf(el), rules: rulesOf(el), beside: besideOf(el), warnings: warningsOf(el),
         };
