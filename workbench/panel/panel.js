@@ -1,0 +1,242 @@
+/*
+ * The Workbench's panel: the tools, the note and its two ways out. It is a page of the extension: what a person writes
+ * here never passes through the website. ?tab=<id> names the tab it marks.
+ */
+(function () {
+    'use strict';
+    const ext = self.browser || self.chrome;
+    const { create, KINDS } = self.OVWbNote, icon = self.OVWbIcon, keep = self.OVWbKeep.open();
+    const query = new URLSearchParams(location.search), tabId = Number(query.get('tab')), own = query.get('own') === '1';
+    const $ = (id) => document.getElementById(id);
+    const FILES = ['/workbench/lib/scrub.js', '/workbench/page/describe.js', '/workbench/page/overlay.js'];   // from the root: Firefox reads a plain path from this page's folder
+    const TOOLS = [['element', 'target', 'Pick', 'Press what you mean. Arrow up takes what is round it, Enter marks without a press.'], ['box', 'box', 'Box', 'Drag a box round it.'], ['arrow', 'arrow', 'Arrow', 'Drag from where you like to what you mean.'], ['draw', 'draw', 'Draw', 'Draw a line by hand.'], ['pin', 'pin', 'Pin', 'Press the exact point.'], ['words', 'text', 'Words', 'Press where the words go, then type them here.']];
+
+    /** h('button', { class, onclick, … }, child, …): elements, never markup. */
+    function h(name, attrs, ...kids) {
+        const e = document.createElement(name);
+        for (const [k, v] of Object.entries(attrs || {})) {
+            if (v == null || v === false) continue;
+            if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (k === 'value') e.value = v; else e.setAttribute(k, v === true ? '' : v);
+        }
+        e.append(...kids.flat().filter((x) => x != null && x !== false));
+        return e;
+    }
+    const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + 's'}`;
+
+    let port = null, waiting = new Map(), asked = 0, draft = null, page = null, tool = null, covers = [], view = 'note', picked = new Set(), full = true, busy = false, trouble = null, hot = null;
+    const urls = new Map();
+
+    let quiet = 0;
+    function say(text, stay) { clearTimeout(quiet); $('say').textContent = text || ''; if (text && !stay) quiet = setTimeout(() => { $('say').textContent = ''; }, 6000); }
+
+    // ── The page ────────────────────────────────────────────────────────────────────────────────────────────────────
+    function ask(what, more) {
+        return new Promise((ok, no) => {
+            if (!port) { no(new Error('The page is not open for marking.')); return; }
+            const id = ++asked, timer = setTimeout(() => { waiting.delete(id); no(new Error('The page did not answer.')); }, 15000);
+            waiting.set(id, (m) => { clearTimeout(timer); if (m.ok) ok(m); else no(new Error(m.why || 'That did not work on this page.')); });
+            port.postMessage({ id, do: what, ...more });
+        });
+    }
+    const shoot = self.OVWbShoot.create({ ext, ask });
+
+    async function connect() {
+        const put = await ext.scripting.executeScript({ target: { tabId }, files: FILES });
+        if (put && put[0] && put[0].error) throw put[0].error;
+        const p = ext.tabs.connect(tabId, { name: 'ov-workbench', frameId: 0 });
+        port = p;
+        p.onMessage.addListener((m) => { if (m.re) { const w = waiting.get(m.re); waiting.delete(m.re); if (w) w(m); } else heard(m); });
+        p.onDisconnect.addListener(() => { void ext.runtime.lastError; if (port !== p) return; port = null; tool = null; lost(); });
+        const r = await ask('hello');
+        page = r.page; covers = r.covers; trouble = null;
+    }
+    /** The tab went to another page. The extension may still be let in (same site); otherwise the person opens it again. */
+    async function lost() {
+        try { await new Promise((r) => setTimeout(r, 700)); await connect(); await start(); } catch { trouble = 'moved'; draw(); }
+    }
+    /** The note is about the page that is open in the tab: only then may the page add to it. */
+    const onThisPage = () => !!port && !!draft && same(draft.note.page || page, page);
+    function putDown() { tool = null; draw(); ask('tool', { tool: null }).catch(() => {}); }
+    function heard(m) {
+        if ((m.ev === 'mark' || m.ev === 'shotbox') && !onThisPage()) { putDown(); sync(); say('This note is about another page. Press "New note here" to mark this one.'); return; }
+        if (m.ev === 'mark') {
+            const mark = draft.add(m.mark.kind, m.mark.on, { id: m.mark.id, geo: m.mark.geo });
+            if (!mark) { say(`A note holds ${self.OVWbNote.MAX_MARKS} marks. Start another one.`); sync(); return; }
+            if (!draft.note.page) draft.note.page = page;
+            changed(); draw();
+            const f = document.querySelector(`[data-mark="${CSS.escape(mark.id)}"] textarea`);
+            if (f) { f.scrollIntoView({ block: 'nearest' }); if (mark.kind === 'words') { window.focus(); f.focus(); } }
+        } else if (m.ev === 'tool') { tool = m.tool; draw(); }
+        else if (m.ev === 'gone') { draft.change(m.id, { gone: m.gone }); changed(); draw(); }
+        else if (m.ev === 'shotbox') { tool = null; picture('box', m.rect); }
+        else if (m.ev === 'page') { page = m.page; if (m.moved && draft.empty()) draft.note.page = page; head(); draw(); }
+    }
+    const sync = () => { if (port) ask('set', { hot, marks: draft.note.marks.map((x) => ({ id: x.id, n: x.n, words: x.kind === 'words' ? x.words : '' })) }).catch(() => {}); };
+    async function use(t) { tool = tool === t ? null : t; draw(); try { await ask('tool', { tool }); } catch (e) { say(e.message); } }
+
+    // ── The note ────────────────────────────────────────────────────────────────────────────────────────────────────
+    let saving = 0;
+    function changed() { sync(); clearTimeout(saving); saving = setTimeout(save, 400); }
+    async function save() { clearTimeout(saving); if (draft && !draft.empty()) await keep.put(draft.note).catch(() => say('This note could not be kept on this device.')); }
+    const same = (a, b) => a && b && a.url === b.url;
+
+    /** The unfinished note of this very page, if there is one, with its marks put back; otherwise a new one. */
+    async function start(fresh) {
+        const old = fresh ? null : (await keep.list().catch(() => [])).find((n) => same(n.page, page) && Date.now() - Date.parse(n.touched) < 86400000 && !n.copied);
+        draft = create(page, old || undefined);
+        if (old && old.marks.length) {
+            const r = await ask('restore', { marks: old.marks.map((m) => ({ id: m.id, kind: m.kind, n: m.n, words: m.kind === 'words' ? m.words : '', selector: m.on && m.on.selector, geo: m.geo })) });
+            old.marks.forEach((m) => draft.change(m.id, { gone: r.missing.includes(m.id) }));
+        }
+        sync(); head(); draw();
+    }
+    async function openNote(id) {
+        const n = await keep.get(id); if (!n) return;
+        await save();
+        view = 'note'; draft = create(n.page, n);
+        if (tool && !same(n.page, page)) putDown();
+        if (port && same(n.page, page)) await ask('restore', { marks: n.marks.map((m) => ({ id: m.id, kind: m.kind, n: m.n, words: m.kind === 'words' ? m.words : '', selector: m.on && m.on.selector, geo: m.geo })) }).catch(() => {});
+        sync(); draw();
+    }
+
+    async function picture(want, rect) {
+        if (busy) return;
+        const note = draft.note, moved = () => draft.note !== note || !onThisPage();
+        busy = want; draw(); say('Taking the picture…', true);
+        try {
+            const p = await shoot.take(tabId, want, rect), id = `pic_${crypto.randomUUID()}`;
+            covers = p.covers;
+            if (moved()) throw new Error('Another note was opened while the picture was taken, so it was not kept.');
+            await keep.addPicture(id, p.blob);
+            if (moved()) { await keep.removePicture(id).catch(() => {}); throw new Error('Another note was opened while the picture was taken, so it was not kept.'); }
+            const what = { page: 'The whole page', box: 'A part of the page', marks: 'What is marked' }[want];
+            draft.note.pictures.push({ id, name: what, width: p.width, height: p.height });
+            changed();
+            const hid = covers.filter((c) => c.covered).length;
+            say(`${p.cut ? 'The page goes on: the picture shows its first part. ' : ''}${hid ? `${plural(hid, 'thing')} covered.` : 'Nothing had to be covered.'}`);
+        } catch (e) { say(e.message); }
+        busy = false; draw();
+    }
+    async function urlOf(id) { if (!urls.has(id)) { const b = await keep.picture(id); if (b) urls.set(id, URL.createObjectURL(b)); } return urls.get(id); }
+
+    async function copy(notes) {
+        const text = self.OVWbPrompt.make(notes, { full });
+        try { await navigator.clipboard.writeText(text); } catch {
+            const t = h('textarea', { value: text, style: 'position:fixed;opacity:0' }); document.body.append(t); t.select();
+            const ok = document.execCommand('copy'); t.remove();
+            if (!ok) { say('The clipboard did not take it. Press the button once more.'); return; }
+        }
+        for (const n of notes) { n.copied = new Date().toISOString(); await keep.put(n); }
+        say(notes.length > 1 ? `${notes.length} notes are on the clipboard as one prompt.` : 'The prompt is on the clipboard. Paste it into any agent.');
+    }
+
+    // ── Drawing ─────────────────────────────────────────────────────────────────────────────────────────────────────
+    function head() {
+        const s = page && self.OVWbSites.of(page.url);
+        $('site').textContent = s ? s.host : '';
+        $('site').title = s && s.repository ? `${s.host}, drawn by ${s.repository}` : '';
+    }
+    const iconButton = (name, label, onclick, more) => h('button', { type: 'button', class: 'wb-icon', 'aria-label': label, title: label, onclick, ...more }, icon(name, 18));
+
+    function markRow(m) {
+        return h('li', { class: 'wb-mark', 'data-mark': m.id },
+            h('button', { type: 'button', class: 'wb-n', 'aria-label': `Show mark ${m.n} on the page`, title: 'Show it on the page', onclick: () => { hot = m.id; sync(); ask('focus', { id: m.id }).catch(() => say('That page is not open.')); } }, String(m.n)),
+            h('span', { class: 'wb-on', title: m.on && m.on.selector }, `${KINDS[m.kind]} · ${(m.on && m.on.name) || 'the page'}`),
+            iconButton('trash', `Delete mark ${m.n}`, () => { draft.remove(m.id); changed(); draw(); }),
+            h('textarea', { rows: 1, 'aria-label': `What about mark ${m.n}`, placeholder: m.kind === 'words' ? 'The words on the page' : 'What is wrong here? (optional)', value: m.words, oninput: (e) => { draft.change(m.id, { words: e.target.value }); changed(); }, onfocus: () => { hot = m.id; sync(); }, onblur: () => { hot = null; sync(); } }),
+            m.gone ? h('p', { class: 'wb-gone' }, 'What it pointed at is not on the page now. The note keeps it.') : null);
+    }
+    const field = (id, label, hint, name, holder) => h('div', { class: 'wb-field' }, h('label', { for: id }, label, hint ? h('small', {}, ` ${hint}`) : null), h('textarea', { id, rows: 2, placeholder: holder, value: draft.note[name], oninput: (e) => { draft.write(name, e.target.value); changed(); foot(); } }));
+
+    function noteView() {
+        const n = draft.note, here = !!port && same(n.page || page, page), site = self.OVWbSites.of((n.page || page || {}).url), current = TOOLS.find((t) => t[0] === tool);
+        const out = [];
+        if (trouble) {
+            out.push(h('section', { class: 'wb-stop' }, h('p', {}, h('b', {}, trouble === 'moved' ? 'This tab moved on.' : 'This page cannot be marked.')),
+                h('p', {}, trouble === 'moved' ? 'Your note is kept. To mark the page that is open now, go to it and press ' : `${trouble} On any other page, press `, h('kbd', {}, 'Alt+Shift+M'), '.')));
+        } else {
+            out.push(h('div', { class: 'wb-tools', role: 'group', 'aria-label': 'Marks' }, TOOLS.map(([id, ic, name, hint]) => h('button', { type: 'button', class: 'wb-tool', 'aria-pressed': String(tool === id), title: hint, disabled: !here, onclick: () => use(id) }, icon(ic), name))));
+            out.push(h('div', { class: 'wb-row' }, h('p', { class: 'wb-hint' }, !here ? 'This note is about another page.' : tool === 'shot' ? 'Drag a box round the part you want.' : current ? `${current[3]} Esc puts it down.` : 'Choose a tool, then mark the page.'),
+                iconButton('undo', 'Undo', () => { draft.undo(); changed(); draw(); }, { disabled: !draft.canUndo }), h('span', { class: 'wb-flip' }, iconButton('undo', 'Redo', () => { draft.redo(); changed(); draw(); }, { disabled: !draft.canRedo }))));
+        }
+        if (!here && n.page) out.push(h('div', { class: 'wb-shots' }, h('button', { type: 'button', class: 'wb-btn', onclick: () => ext.tabs.create({ url: n.page.url }) }, icon('link', 16), 'Open its page'), h('button', { type: 'button', class: 'wb-btn', onclick: async () => { await save(); await start(true); } }, icon('plus', 16), 'New note here')));
+        if (!site.ours && site.host) out.push(h('p', { class: 'wb-ref' }, `${site.host} is not our site, so this note is a reference: it says what you noticed there and asks for no change by itself.`));
+        out.push(field('text', site.ours ? 'What is wrong?' : 'What did you notice?', '', 'text', site.ours ? 'The box covers the timeline' : 'I like how this menu opens'));
+        if (n.marks.length) out.push(h('ol', { class: 'wb-list', 'aria-label': 'Marks' }, n.marks.map(markRow)));
+        out.push(field('want', site.ours ? 'What should it be instead?' : 'What should we do with it?', '(optional)', site.ours ? 'want' : 'use', site.ours ? 'Off the timeline, small, in the corner' : 'Leave empty for a reference only'));
+
+        const shot = (want, ic, name, off) => h('button', { type: 'button', class: 'wb-btn', disabled: !!busy || !here || off, onclick: () => (want === 'box' ? use('shot') : picture(want)) }, icon(ic, 16), name);
+        out.push(h('section', { class: 'wb-field' }, h('h2', { class: 'wb-title' }, 'Pictures'),
+            h('div', { class: 'wb-shots' }, shot('page', 'window', 'Page'), shot('box', 'scissors', 'A part'), shot('marks', 'camera', 'The marks', !n.marks.length)),
+            n.pictures.length ? h('ul', { class: 'wb-pics' }, n.pictures.map((p) => { const img = h('img', { alt: `${p.name}, ${p.width} x ${p.height}`, loading: 'lazy' }); urlOf(p.id).then((u) => { if (u) img.src = u; });
+                return h('li', {}, img, iconButton('trash', `Delete the picture: ${p.name}`, async () => { n.pictures = n.pictures.filter((x) => x.id !== p.id); changed(); draw(); if (urls.has(p.id)) { URL.revokeObjectURL(urls.get(p.id)); urls.delete(p.id); } await keep.removePicture(p.id).catch(() => say('The picture could not be deleted from this device.')); }), iconButton('copy', `Copy the picture: ${p.name}`, () => copyPicture(p.id)), h('span', {}, p.name)); })) : null));
+
+        const hid = covers.filter((c) => c.covered).length;
+        if (covers.length && here) {
+            const box = h('details', { class: 'wb-fold', open: coversOpen || null, ontoggle: (e) => { coversOpen = e.target.open; } }, h('summary', {}, icon('shield', 18), 'Covered in pictures and words', h('small', {}, String(hid))),
+                h('ul', { class: 'wb-covers' }, covers.slice(0, 60).map((c) => h('li', {}, h('span', {}, `${c.kind[0].toUpperCase()}${c.kind.slice(1)} `, h('small', {}, `in ${c.near}`)), h('button', { type: 'button', class: 'wb-btn', 'aria-pressed': String(!c.covered), onclick: async () => { covers = (await ask('uncover', { key: c.key, on: c.covered })).covers; await reread(); draw(); } }, icon(c.covered ? 'eye' : 'eye-off', 16), c.covered ? 'Show it' : 'Cover it')))));
+            out.push(box);
+        }
+        return out;
+    }
+    let coversOpen = false;
+    /** After something was uncovered or covered, the marks' words are read again under the new rule. */
+    async function reread() { const r = await ask('read'); for (const m of r.marks) { const old = draft.note.marks.find((x) => x.id === m.id); if (old) draft.change(m.id, { on: { ...old.on, text: m.on.text } }); } draft.note.page = { ...draft.note.page, title: r.page.title }; changed(); }
+    async function copyPicture(id) {
+        try {
+            const b = await createImageBitmap(await keep.picture(id)), c = document.createElement('canvas'); c.width = b.width; c.height = b.height; c.getContext('2d').drawImage(b, 0, 0);
+            await navigator.clipboard.write([new ClipboardItem({ 'image/png': new Promise((r) => c.toBlob(r, 'image/png')) })]); say('The picture is on the clipboard.');
+        } catch { say('This browser did not let the picture onto the clipboard.'); }
+    }
+
+    let listed = [];
+    function listView() {
+        const line = (n) => n.text.trim().split('\n')[0] || (n.marks.find((m) => m.words) || {}).words || plural(n.marks.length, 'mark');
+        return [h('div', { class: 'wb-row' }, iconButton('back', 'Back to the note', () => { view = 'note'; picked.clear(); draw(); }), h('h2', { class: 'wb-title' }, 'Notes on this device')),
+            listed.length ? h('ul', { class: 'wb-list' }, listed.map((n) => h('li', { class: 'wb-note' },
+                h('button', { type: 'button', class: 'wb-tick', role: 'checkbox', 'aria-checked': String(picked.has(n.id)), 'aria-label': `Choose: ${line(n)}`, onclick: () => { if (!picked.delete(n.id)) picked.add(n.id); draw(); } }),
+                h('button', { type: 'button', class: 'wb-open', onclick: () => openNote(n.id) }, h('b', {}, line(n)), h('small', {}, `${self.OVWbSites.of((n.page || {}).url).host} · ${plural(n.marks.length, 'mark')} · ${new Date(n.touched).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`)),
+                iconButton('trash', `Delete: ${line(n)}`, async (e) => { const b = e.currentTarget; if (!b.dataset.sure) { b.dataset.sure = '1'; b.style.color = 'var(--danger)'; say('Press again to delete it for good.'); setTimeout(() => { delete b.dataset.sure; b.style.color = ''; }, 4000); return; } await keep.remove(n.id); picked.delete(n.id); if (draft.note.id === n.id) await start(true); listed = await keep.list(); view = 'list'; draw(); }))))
+                : h('p', { class: 'wb-hint' }, 'No notes yet. What you mark is kept here by itself.'),
+            h('p', { class: 'wb-hint' }, 'Kept only in this browser. A note nobody opened for 30 days goes by itself.')];
+    }
+    function foot() {
+        const n = draft && draft.note, f = $('foot'), many = view === 'list';
+        f.hidden = many ? !picked.size : !n || draft.empty();
+        if (f.hidden) { f.replaceChildren(); return; }
+        const seg = h('div', { class: 'wb-seg', role: 'radiogroup', 'aria-label': 'Length' }, [[false, 'Short'], [true, 'Full']].map(([v, t]) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(full === v), onclick: () => { full = v; foot(); } }, t)));
+        const go = h('button', { type: 'button', class: 'wb-btn is-main', id: 'copy', onclick: async () => { await save(); await copy(many ? listed.filter((x) => picked.has(x.id)) : [n]); } }, icon('copy', 18), many ? `Copy ${plural(picked.size, 'note')} as ${picked.size === 1 ? 'a' : 'one'} prompt` : 'Copy as a prompt');
+        const next = many || trouble ? null : iconButton('plus', 'New note', async () => { await save(); await start(true); $('text').focus(); });
+        f.replaceChildren(h('div', { class: 'wb-row' }, seg, go, next));
+    }
+    /** The whole panel again; the field a person is in keeps its words, its place and the focus. */
+    function draw() {
+        const at = document.activeElement, li = at && at.closest && at.closest('[data-mark]'), key = at && (at.id ? `#${at.id}` : li ? `[data-mark="${CSS.escape(li.dataset.mark)}"] textarea` : ''), from = at && at.selectionStart, to = at && at.selectionEnd, y = document.scrollingElement.scrollTop;
+        $('main').replaceChildren(...(view === 'list' ? listView() : draft ? noteView() : [h('p', { class: 'wb-hint' }, 'Opening the page…')]).filter(Boolean));
+        foot();
+        const again = key && at.tagName === 'TEXTAREA' && document.querySelector(key);
+        if (again) { again.focus({ preventScroll: true }); try { again.setSelectionRange(from, to); } catch { /* not a text field */ } }
+        document.scrollingElement.scrollTop = y;
+    }
+
+    // ── Open and close ──────────────────────────────────────────────────────────────────────────────────────────────
+    $('all').append(icon('list', 18)); $('own').append(icon('window', 18)); $('own').hidden = own;
+    $('all').addEventListener('click', async () => { await save(); listed = await keep.list(); view = view === 'list' ? 'note' : 'list'; picked.clear(); draw(); });
+    $('own').addEventListener('click', async () => { await save(); await ext.windows.create({ type: 'popup', url: ext.runtime.getURL(`workbench/panel/panel.html?tab=${tabId}&own=1`), width: 430, height: 820 }); window.close(); });
+    addEventListener('pagehide', () => { save(); });
+    addEventListener('keydown', (e) => { if (e.key === 'Escape' && tool && !(e.target.tagName === 'TEXTAREA')) use(tool); });
+    // The shortcut pressed again closes it; the background holds this port to know the panel is open.
+    function hold() {
+        const life = ext.runtime.connect({ name: `ov-workbench-panel:${tabId}` });
+        life.onDisconnect.addListener(() => { void ext.runtime.lastError; setTimeout(hold, 500); });   // the background slept: it wakes and holds on again
+        life.onMessage.addListener((m) => { if (m === 'close') { save().finally(() => { ask('bye').catch(() => {}).finally(() => window.close()); }); } });
+    }
+    hold();
+
+    draw();
+    keep.clean().catch(() => {});
+    connect().then(() => start()).catch((e) => {
+        trouble = /chrome:|about:|extension|Cannot access|Missing host|not allowed|gallery|cannot be scripted/i.test(String(e && e.message)) ? 'The browser lets no extension onto this page, or it was not opened from here.' : `${String(e && e.message || e).slice(0, 160)}`;
+        draft = create(null); draw();
+    });
+})();

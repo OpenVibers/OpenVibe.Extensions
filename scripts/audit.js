@@ -135,4 +135,32 @@ function auditDir(dir) {
     return { manifest, origin, origins, connectOrigins, problems };
 }
 
-module.exports = { auditManifest, auditPage, auditDir, PERMISSIONS, BASE_PERMISSIONS, ALLOWED_KEYS, BACKGROUND };
+/**
+ * The staff build (the Companion with workbench/): what it adds to the audited Companion, and nothing else. One shortcut,
+ * its own part of the background, a button in the popup. No new permission and no new host: it is let onto a page by the
+ * person's own press (activeTab), one tab at a time. Its code asks no network, runs no text and writes no markup.
+ */
+function auditStaff(files) {
+    const problems = [], m = JSON.parse(files.get('manifest.json'));
+    const extra = Object.keys(m).filter((k) => !ALLOWED_KEYS.has(k));
+    if (extra.join() !== 'commands') problems.push(`the staff manifest may add only "commands" (got ${extra.join(', ') || 'nothing'})`);
+    if (Object.keys(m.commands || {}).join() !== 'open-workbench') problems.push('one shortcut: open-workbench');
+    for (const p of m.permissions) if (!PERMISSIONS.includes(p)) problems.push(`the staff build asks for ${p}`);
+    if ((m.host_permissions || []).some((h) => /<all_urls>|^\*|:\/\/\*\//.test(h))) problems.push('the staff build may not ask for every website');
+    if ((m.background.service_worker || (m.background.scripts || []).join()) !== 'background-staff.js') problems.push('the background is background-staff.js');
+    for (const [name, data] of files) {
+        if (!name.startsWith('workbench/')) continue;
+        const text = data.toString('utf8');
+        if (name.endsWith('.html')) problems.push(...auditPage(text, name));
+        if (!name.endsWith('.js')) continue;
+        const code = text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '');
+        for (const [re, what] of [
+            [/\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon/, 'asks the network'],
+            [/\beval\s*\(|new Function|innerHTML|outerHTML|insertAdjacentHTML|document\.write/, 'runs or writes text as code or markup'],
+            [/onMessageExternal|onConnectExternal|postMessage\([^)]*,\s*['"]\*/, 'listens or speaks to websites'],
+        ]) if (re.test(code)) problems.push(`${name} ${what}`);
+    }
+    return problems;
+}
+
+module.exports = { auditStaff, auditManifest, auditPage, auditDir, PERMISSIONS, BASE_PERMISSIONS, ALLOWED_KEYS, BACKGROUND };
