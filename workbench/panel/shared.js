@@ -1,0 +1,140 @@
+/*
+ * The shared side of the panel: signing in, everybody's notes, the comments on one, and "somebody marked this already".
+ * What it knows comes from OpenVibe.Codes (lib/cloud.js); what a person writes goes out by itself (lib/sync.js).
+ */
+(function (root) {
+    'use strict';
+    const STATUS = { open: 'Open', waiting: 'Waiting for approval', sent: 'Sent', working: 'Being worked on', question: 'Needs an answer', done: 'Done' };
+
+    root.OVWbShared = {
+        create({ ext, h, icon, iconButton, plural, say, draw, keep, live, openOwn }) {
+            const platform = root.OVPlatform.createPlatform(ext, root.OVConfig), web = root.fetch.bind(root);
+            const auth = root.OVAuth.createAuth({ platform, config: root.OVConfig, fetch: web }), cloud = root.OVWbCloud.create({ auth, fetch: web });
+            let state = 'asking', me = null, why = '', rows = null, next = null, filters = null, opened = null, twins = [], loading = false;
+            const q = { site: '', author: '', status: 'unfinished' };
+
+            const get = async (id) => { const n = live(); return n && n.id === id ? n : await keep.get(id); };
+            const patch = async (id, fn) => { const n = await get(id); if (n) { fn(n); await keep.put(n); draw(); } };
+            const sync = root.OVWbSync.create({ cloud, get, all: () => keep.list(), patch, picture: (id) => keep.picture(id) });
+            /** What went wrong, once, in the one place that says it. */
+            function trouble(e, quiet) {
+                if (['signed_out', 'not_staff', 'offline'].includes(e.code)) { state = e.code; why = e.message; draw(); } else if (!quiet) say(e.message);
+            }
+
+            async function connect() {
+                try { me = await cloud.me(); state = 'in'; why = ''; } catch (e) { trouble(e, true); return false; }
+                draw();
+                await sync.all();
+                return true;
+            }
+            async function signIn() {
+                try { await auth.signIn(); } catch (e) { say(e && e.code === 'auth.cancelled' ? 'You closed the sign-in.' : 'The sign-in did not work. Try again.'); return; }
+                if (await connect() && rows === null) await load();
+            }
+            /** The note changed on this device: it goes out a moment after the last word. */
+            function changed(note) { note.edit = (note.edit || 0) + 1; if (state === 'in') sync.later(note.id); }
+
+            async function load(more) {
+                loading = true; draw();
+                try {
+                    const r = await cloud.list({ ...q, status: q.status === 'all' ? '' : q.status, before: more ? next : '' });
+                    rows = more ? rows.concat(r.notes) : r.notes; next = r.next;
+                    if (!filters) filters = await cloud.filters();
+                } catch (e) { trouble(e); }
+                loading = false; draw();
+            }
+            let asking = 0;
+            /** After a mark: did somebody mark the same thing, in a note that is not done? */
+            function look(note) {
+                clearTimeout(asking);
+                if (state !== 'in' || !note.page) return;
+                asking = setTimeout(async () => {
+                    try { twins = (await cloud.same(note.page.url, note.marks.map((m) => m.on && m.on.selector).filter(Boolean), note.id)).notes; draw(); } catch { /* it only helps */ }
+                }, 700);
+            }
+
+            async function open(id) {
+                try { opened = await cloud.read(id); } catch (e) { trouble(e); return; }
+                // One of the person's own, written on another device or gone from this one: it can be worked on here.
+                if (me && opened.author.subject === me.subject && !await keep.get(id)) {
+                    const last = Math.max(0, ...opened.note.marks.map((m) => m.n));
+                    await keep.put({ id, ...opened.note, high: last, last, revision: opened.revision, edit: 0, sentEdit: 0, pictures: opened.pictures.map((p) => ({ id: p.id, name: p.name, sent: true })) });
+                }
+                if (await keep.get(id)) { await openOwn(id); return; }
+                draw();
+            }
+            const pictures = new Map();
+            function image(noteId, p) {
+                const img = h('img', { alt: p.name, loading: 'lazy' }), key = p.id;
+                const show = (u) => { if (u) img.src = u; };
+                if (!pictures.has(key)) pictures.set(key, keep.picture(p.id).then((b) => b || cloud.picture(noteId, p.id)).then((b) => URL.createObjectURL(b)).catch(() => null));
+                pictures.get(key).then(show);
+                return img;
+            }
+
+            // ── Drawing ─────────────────────────────────────────────────────────────────────────────────────────────
+            const button = (label, onclick, more) => h('button', { type: 'button', class: 'wb-btn', onclick, ...more }, label);
+            const badge = (s) => h('span', { class: `wb-badge is-${s}` }, STATUS[s] || s);
+            const when = (t) => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+
+            /** One line under the note: where it is. */
+            function line(note) {
+                if (note.conflict) return h('p', { class: 'wb-where is-warn' }, 'Changed somewhere else meanwhile. ', button('Send mine', async () => { try { const s = await cloud.read(note.id); await patch(note.id, (x) => { x.revision = s.revision; delete x.conflict; x.edit = (x.edit || 0) + 1; }); await sync.push(note.id); say('Yours is the one everybody sees now.'); } catch (e) { trouble(e); } }));
+                if (state === 'in') return h('p', { class: 'wb-where' }, root.OVWbSync.unsent(note) ? 'Going out to the staff…' : 'The staff can see it.');
+                if (state === 'signed_out') return h('p', { class: 'wb-where' }, 'Only on this device. ', button('Sign in to share', signIn));
+                return h('p', { class: 'wb-where' }, state === 'asking' ? 'Kept on this device.' : why);
+            }
+            const already = () => (twins.length ? h('p', { class: 'wb-ref' }, `${twins[0].author.name} marked this already: `, h('button', { type: 'button', class: 'wb-link', onclick: () => open(twins[0].id) }, twins[0].title), twins.length > 1 ? ` and ${plural(twins.length - 1, 'more note')}.` : '.') : null);
+
+            /** Everybody's notes, newest first. */
+            function list() {
+                if (state !== 'in') return [h('section', { class: 'wb-stop' }, h('p', {}, state === 'asking' ? 'Asking who you are…' : why || 'Sign in to see the notes of the whole staff.'), state === 'signed_out' ? button('Sign in', signIn, { class: 'wb-btn is-main' }) : state === 'asking' ? null : button('Try again', () => connect().then((ok) => ok && load())))];
+                if (rows === null && !loading) { load(); }
+                const pick = (name, label, options) => h('label', {}, label, h('select', { onchange: (e) => { q[name] = e.target.value; rows = null; load(); } }, options.map(([v, t]) => h('option', { value: v, selected: q[name] === v }, t))));
+                const f = filters || { sites: [], people: [] };
+                return [h('div', { class: 'wb-filters' }, pick('site', 'Site', [['', 'Every site'], ...f.sites.map((s) => [s.site, s.site])]), pick('author', 'Person', [['', 'Everybody'], ...f.people.map((p) => [p.subject, p.name])]), pick('status', 'Status', [['unfinished', 'Not done'], ['all', 'All'], ...Object.entries(STATUS)])),
+                    !rows ? h('p', { class: 'wb-hint' }, 'Reading the notes…') : rows.length ? h('ul', { class: 'wb-list' }, rows.map((n) => h('li', { class: 'wb-note is-shared' }, h('button', { type: 'button', class: 'wb-open', onclick: () => open(n.id) }, h('b', {}, n.title), h('small', {}, `${n.author.name} · ${n.site} · ${plural(n.marks, 'mark')}${n.comments ? ` · ${plural(n.comments, 'comment')}` : ''} · ${when(n.updated_at)}`)), badge(n.status)))) : h('p', { class: 'wb-hint' }, 'No notes here.'),
+                    next ? button(loading ? 'Reading…' : 'Older notes', () => load(true), { disabled: loading }) : null];
+            }
+
+            /** A note somebody else wrote: read, seen, talked about, not changed. */
+            function other() {
+                const n = opened, said = (t) => (t && t.trim() ? h('p', { class: 'wb-said' }, t) : null);
+                return [h('div', { class: 'wb-row' }, iconButton('back', 'Back to the list', () => { opened = null; draw(); }), h('h2', { class: 'wb-title' }, n.title)),
+                    h('p', { class: 'wb-hint' }, `${n.author.name} · ${n.site} · ${when(n.created_at)} `, badge(n.status)),
+                    said(n.note.text), n.note.want ? h('section', { class: 'wb-field' }, h('h3', { class: 'wb-title' }, 'What it should be instead'), said(n.note.want)) : null, n.note.use ? h('section', { class: 'wb-field' }, h('h3', { class: 'wb-title' }, 'What to do with it'), said(n.note.use)) : null,
+                    n.pictures.length ? h('ul', { class: 'wb-pics' }, n.pictures.map((p) => h('li', {}, image(n.id, p), h('span', {}, p.name)))) : null,
+                    n.note.marks.length ? h('ol', { class: 'wb-list' }, n.note.marks.map((m) => h('li', { class: 'wb-mark is-read' }, h('span', { class: 'wb-n' }, String(m.n)), h('span', { class: 'wb-on' }, (m.on && m.on.name) || 'the page'), said(m.words)))) : null,
+                    h('div', { class: 'wb-shots' }, button('Open its page', () => ext.tabs.create({ url: n.url })), button('Copy as a prompt', () => root.OVWbPanel.copy([{ ...n.note, id: n.id }])), n.may_change ? button(n.status === 'done' ? 'Open it again' : 'Mark as done', () => close(n.id, n.status === 'done' ? 'open' : 'done')) : null),
+                    talk(n)];
+            }
+            async function close(id, status) { try { await cloud.status(id, status); say(status === 'done' ? 'Done.' : 'Open again.'); rows = null; await refresh(id); } catch (e) { trouble(e); } }
+            const seen = new Map();   // note id → the comments last read
+            async function refresh(id) { const n = await cloud.read(id); seen.set(id, n); if (opened && opened.id === id) opened = n; draw(); return n; }
+
+            const written = new Map();   // note id → a comment not sent yet: the panel is drawn again under a person's hands
+            /** What was said about a note, and a field to say something. */
+            function talk(n) {
+                const comments = (seen.get(n.id) || n).comments || [];
+                const send = async (e) => {
+                    const text = (written.get(n.id) || '').trim();
+                    if (!text) { document.getElementById('comment').focus(); return; }
+                    e.currentTarget.disabled = true;
+                    try { await cloud.comment(n.id, text); written.delete(n.id); await refresh(n.id); } catch (err) { trouble(err); draw(); }
+                };
+                return h('section', { class: 'wb-field' }, h('h3', { class: 'wb-title' }, 'Comments'),
+                    comments.length ? h('ul', { class: 'wb-talk' }, comments.map((c) => h('li', {}, h('b', {}, c.author.name), ' ', h('small', {}, when(c.at)), h('p', { class: 'wb-said' }, c.text)))) : null,
+                    h('div', { class: 'wb-say-it' }, h('textarea', { id: 'comment', rows: 2, 'aria-label': 'Your comment', placeholder: 'Say something about it', value: written.get(n.id) || '', oninput: (e) => { written.set(n.id, e.target.value); } }), button('Comment', send)));
+            }
+            /** Under one's own note, once it is out: its comments and its end. */
+            function under(note) {
+                if (state !== 'in' || !note.revision) return null;
+                if (!seen.has(note.id)) { seen.set(note.id, { id: note.id, comments: [], status: 'open' }); refresh(note.id).catch((e) => trouble(e, true)); }
+                const s = seen.get(note.id);
+                return h('section', { class: 'wb-field' }, talk(s), h('div', { class: 'wb-shots' }, badge(s.status), button(s.status === 'done' ? 'Open it again' : 'Mark as done', () => close(note.id, s.status === 'done' ? 'open' : 'done'))));
+            }
+
+            return { connect, changed, look, line, already, list, under, other, image, get reading() { return !!opened; }, leave() { opened = null; }, async remove(note) { if (note.revision) await cloud.remove(note.id); rows = null; }, async removePicture(note, p) { if (p.sent) await cloud.removePicture(note.id, p.id); } };
+        },
+    };
+})(self);

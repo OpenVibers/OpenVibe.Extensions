@@ -92,3 +92,24 @@ kbd { padding: 1px 6px; border: 1px solid var(--border-light); border-radius: 6p
 
 @media (pointer: coarse) { .wb-icon, .wb-btn, .wb-n { min-width: 44px; min-height: 44px; } .wb-mark { grid-template-columns: 44px minmax(0, 1fr) 44px; } }
 @media (prefers-reduced-motion: reduce) { .wb *, .wb *::before { animation: none !important; transition: none !important; } }
+
+/* The shared side: whose notes, where a note is, what was said about it. */
+.wb-push { flex: 1; }
+.wb-row .wb-seg button { min-height: 34px; padding: 0 10px; font-size: 12.5px !important; }
+.wb-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.wb-filters label { display: grid; gap: 4px; font-size: 12px; font-weight: 650; color: var(--text-secondary); min-width: 0; }
+.wb select { box-sizing: border-box; width: 100%; min-height: 38px; padding: 0 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-input); color: var(--text-primary); font: inherit; font-size: 13px; text-overflow: ellipsis; }
+.wb-note.is-shared { grid-template-columns: minmax(0, 1fr) auto; padding-left: 12px; }
+.wb-badge { justify-self: end; padding: 3px 9px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 18%, transparent); font-size: 12px; font-weight: 650; white-space: nowrap; }
+.wb-badge.is-done { background: color-mix(in srgb, var(--success) 20%, transparent); }
+.wb-badge.is-question, .wb-badge.is-waiting { background: color-mix(in srgb, var(--warning) 24%, transparent); }
+.wb-where { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0; font-size: 12.5px; color: var(--text-muted); }
+.wb-where.is-warn { color: var(--text-primary); }
+.wb-where .wb-btn { min-height: 32px; }
+.wb-link { padding: 0; border: 0; background: none; color: var(--accent) !important; font-weight: 650 !important; text-align: left; text-decoration: underline; text-underline-offset: 2px; }
+.wb-said { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.wb-mark.is-read .wb-said { grid-column: 2 / -1; }
+.wb-talk { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.wb-talk li { padding: 9px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-card); }
+.wb-talk small { color: var(--text-muted); }
+.wb-say-it { display: grid; gap: 8px; justify-items: start; }
