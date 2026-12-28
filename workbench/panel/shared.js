@@ -1,5 +1,6 @@
 /*
- * The shared side of the panel: signing in, everybody's notes, the comments on one, and "somebody marked this already".
+ * The shared side of the panel: signing in, everybody's notes, the comments on one, sending one to our agents, and
+ * "somebody marked this already".
  * What it knows comes from OpenVibe.Codes (lib/cloud.js); what a person writes goes out by itself (lib/sync.js).
  */
 (function (root) {
@@ -120,7 +121,7 @@
                     n.pictures.length ? h('ul', { class: 'wb-pics' }, n.pictures.map((p) => h('li', {}, image(n.id, p), h('span', {}, p.name)))) : null,
                     n.note.marks.length ? h('ol', { class: 'wb-list' }, n.note.marks.map((m) => h('li', { class: 'wb-mark is-read' }, h('span', { class: 'wb-n' }, String(m.n)), h('span', { class: 'wb-on' }, (m.on && m.on.name) || 'the page'), said(m.words)))) : null,
                     h('div', { class: 'wb-shots' }, button('Open its page', () => ext.tabs.create({ url: n.url })), button('Copy as a prompt', () => root.OVWbPanel.copy([{ ...n.note, id: n.id }])), n.may_change ? button(n.status === 'done' ? 'Open it again' : 'Mark as done', () => close(n.id, n.status === 'done' ? 'open' : 'done')) : null),
-                    talk(n)];
+                    agents(n, false), talk(n)];
             }
             async function close(id, status) { try { await cloud.status(id, status); say(status === 'done' ? 'Done.' : 'Open again.'); rows = null; await refresh(id); } catch (e) { trouble(e); } }
             const seen = new Map();   // note id → the comments last read
@@ -148,12 +149,59 @@
                     comments.length ? h('ul', { class: 'wb-talk' }, comments.map((c) => h('li', {}, h('b', {}, c.author.name), ' ', h('small', {}, when(c.at)), h('p', { class: 'wb-said' }, c.text)))) : null,
                     h('div', { class: 'wb-say-it' }, h('textarea', { id: 'comment', rows: 2, 'aria-label': 'Your comment', placeholder: 'Say something about it', value: written.get(n.id) || '', oninput: (e) => { written.set(n.id, e.target.value); } }), button(sending.has(n.id) ? 'Sending…' : 'Comment', send, { disabled: sending.has(n.id) })));
             }
-            /** Under one's own note, once it is out: its comments and its end. */
+            const answers = new Map(), going = new Set();   // note id → an answer to the agents not sent yet; a press on its way
+            const asRead = (n) => ({ revision: n.revision, comments: (n.comments || []).length, pictures: n.pictures_version });
+            /** One's own note goes as it is on this device: all of it out first, and nothing of another device's in between. */
+            async function allOut(id) {
+                await sync.push(id);
+                const here = await get(id);
+                if (!here || here.conflict || root.OVWbSync.unsent(here)) throw Object.assign(new Error('Your last changes are not at OpenVibe.Codes yet. Try again in a moment.'), { code: 'refused' });
+                const there = await cloud.read(id);
+                if (there.revision !== here.revision) throw Object.assign(new Error('changed'), { code: 'changed' });
+                return there;
+            }
+            /** What the buttons under a note do: send (or answer), approve, back. `mine`: written here, not only read. */
+            async function press(n, what, mine) {
+                const draft = answers.get(n.id) || '', text = draft.trim();
+                if (going.has(n.id)) return;
+                if (what === 'send' && (n.started || n.status === 'question') && !text) { document.getElementById('answer').focus(); return; }
+                going.add(n.id); draw();
+                try {
+                    if (what === 'back') { await cloud.back(n.id); say('It stays here.'); } else {
+                        const read = asRead(mine ? await allOut(n.id) : n);
+                        const r = what === 'approve' ? await cloud.approve(n.id, read) : await cloud.send(n.id, read, text);
+                        if (answers.get(n.id) === draft) answers.delete(n.id);
+                        say(r.status === 'waiting' ? 'Asked. It goes once the owner lets it go.' : 'Sent. An agent takes it as soon as one is free.');
+                    }
+                    rows = null;
+                } catch (e) { if (e.code === 'changed') say('It was changed since you opened it. Read it again, then send it.'); else trouble(e); }
+                going.delete(n.id);
+                try { await refresh(n.id); } catch (e) { trouble(e, true); draw(); }
+            }
+            /** Where a note stands with our agents, and what the person can do about it. `n` as Codes answered it. */
+            function agents(n, mine) {
+                if (n.may_send === undefined) return null;   // not read yet, or a Codes that cannot send
+                const say1 = (t) => h('p', { class: 'wb-hint' }, t), busy = going.has(n.id);
+                const act = (what, label) => button(busy ? 'One moment…' : label, () => press(n, what, mine), { disabled: busy });
+                const words = (label, go) => [h('label', { for: 'answer' }, label), h('div', { class: 'wb-say-it' },
+                    h('textarea', { id: 'answer', rows: 2, value: answers.get(n.id) || '', oninput: (e) => { answers.set(n.id, e.target.value); } }), act('send', go))];
+                let body = null;
+                if (!n.repository) body = n.may_change ? say1('This website is not ours: the note stays as a reference and is not sent.') : null;
+                else if (n.status === 'waiting') body = me && me.owner ? h('div', { class: 'wb-shots' }, act('approve', 'Let it go to our agents'), act('back', 'Do not send it')) : [say1('It goes to our agents once the owner lets it go.'), n.may_change ? h('div', { class: 'wb-shots' }, act('back', 'Take it back')) : null];
+                else if (n.status === 'sent') body = [say1('On its way: an agent takes it as soon as one is free.'), n.may_change ? h('div', { class: 'wb-shots' }, act('back', 'Take it back')) : null];
+                else if (n.status === 'working') body = say1('An agent is working on it. What it finds or changes comes back here.');
+                else if (n.may_send && (n.started || n.status === 'question')) body = n.status === 'question' ? words('Your answer to the agents', 'Send the answer') : words('Not right? Say what is wrong', 'Send it back');
+                else if (n.may_send && n.status === 'open') body = h('div', { class: 'wb-shots' }, act('send', n.sends_at_once ? 'Send to our agents' : 'Ask to send it to our agents'));
+                const pr = /^https:\/\/github\.com\//.test(n.pull_request || '') ? h('p', {}, h('a', { href: n.pull_request, target: '_blank', rel: 'noopener noreferrer' }, 'The pull request')) : null;
+                return body || pr ? h('section', { class: 'wb-field' }, h('h3', { class: 'wb-title' }, 'Our agents'), pr, body) : null;
+            }
+
+            /** Under one's own note, once it is out: our agents, its comments and its end. */
             function under(note) {
                 if (state !== 'in' || !note.revision) return null;
                 if (!seen.has(note.id)) { seen.set(note.id, { id: note.id, comments: [], status: 'open' }); refresh(note.id).catch((e) => trouble(e, true)); }
                 const s = seen.get(note.id);
-                return h('section', { class: 'wb-field' }, talk(s), h('div', { class: 'wb-shots' }, badge(s.status), button(s.status === 'done' ? 'Open it again' : 'Mark as done', () => close(note.id, s.status === 'done' ? 'open' : 'done'))));
+                return h('section', { class: 'wb-field' }, agents(s, true), talk(s), h('div', { class: 'wb-shots' }, badge(s.status), button(s.status === 'done' ? 'Open it again' : 'Mark as done', () => close(note.id, s.status === 'done' ? 'open' : 'done'))));
             }
 
             return { connect, changed, look, line, already, list, under, other, image, get reading() { return !!opened; }, leave() { opened = null; }, async remove(note) { await sync.remove(note.id); rows = null; }, async removePicture(note, p) { await sync.removePicture(note.id, p.id); } };

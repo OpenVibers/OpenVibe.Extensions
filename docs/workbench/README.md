@@ -59,6 +59,12 @@ list is at **openvibe.codes/workbench**.
 
 ![Everybody's notes, and one of them](notes.webp)
 
+## Send it to our agents
+
+Under a note that is out, **Send to our agents** hands it to the agents that work on that site's repository. The owner's notes go at once; anybody else's wait until the owner lets them go (or once the owner lets that person send without asking). What goes is what was on the screen: a note changed meanwhile is read again first, and the last words and pictures go out before it is sent. Until an agent has taken it, **Take it back** returns it.
+
+The agents' questions and answers come back as comments, with the pull request. Answer them, or say what is not right, in the same place. A website that is not ours is a reference: it is never sent.
+
 ## Install
 
 - **Chrome, Edge, Brave:** unzip `openvibe-companion-staff-…-chrome.zip`, open `chrome://extensions`, switch on *Developer
