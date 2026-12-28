@@ -56,7 +56,7 @@ function codes() {
     const at = '2026-12-26T20:00:00.000Z', row = (n) => ({ id: n.id, title: n.title, site: HOST, repository: 'OpenVibers/OpenVibe.MediaHub', url: `http://${HOST}/watch?v=1`, status: n.status || 'open', revision: n.revision, author: n.author, marks: n.note.marks.length, comments: (st.comments.get(n.id) || []).length, created_at: at, updated_at: at });
     st.notes.set('nt_bobsnote001', { id: 'nt_bobsnote001', title: "Bob's <b>note</b>", author: bob, revision: 1, note: { at, text: "Bob's <b>note</b>", want: '', use: '', page: { url: `http://${HOST}/watch?v=2` }, marks: [{ id: 'm1', n: 1, kind: 'element', words: 'Same thing', on: { name: 'div.ovv-agent-overlay', selector: '.ovv-agent-overlay' } }] } });
     st.answer = (req) => {
-        const u = new URL(req.url), p = u.pathname.replace('/api/v1/workbench', ''), body = req.postData && /json/.test(req.headers['Content-Type'] || '') ? JSON.parse(req.postData) : null, m = /^\/notes\/([^/]+)(?:\/(comments|status|pictures)(?:\/([^/]+))?)?$/.exec(p);
+        const u = new URL(req.url), p = u.pathname.replace('/api/v1/workbench', ''), body = req.postData && /json/.test(req.headers['Content-Type'] || '') ? JSON.parse(req.postData) : null, m = /^\/notes\/([^/]+)(?:\/(comments|status|pictures|send|approve|back)(?:\/([^/]+))?)?$/.exec(p);
         st.asked.push(`${req.method} ${p}`);
         if (st.down) return [503, { code: 'busy', detail: 'Codes is busy' }];
         if (!/^Bearer .+\..+\.signature$/.test(req.headers.Authorization || '')) return [401, { code: 'auth.required' }];
@@ -69,9 +69,11 @@ function codes() {
         if (!n) st.missed = [...(st.missed || []), `${req.method} ${p}`];
         if (!n) return [404, { code: 'workbench.not_found', detail: 'there is no such note' }];
         if (m[2] === 'comments') { const c = { id: 'cm_1', author: ada, text: body.text, at }; st.comments.set(n.id, [...(st.comments.get(n.id) || []), c]); return [201, c]; }
+        if (m[2] === 'send') { st.went = body; n.status = 'waiting'; return [200, { id: n.id, status: n.status }]; }
+        if (m[2] === 'back') { n.status = 'open'; return [200, { id: n.id, status: n.status }]; }
         if (m[2] === 'status') { n.status = body.status; return [200, { id: n.id, status: n.status }]; }
         if (m[2] === 'pictures' && req.method === 'PUT') { st.pictures.set(m[3], n.id); return [201, { id: m[3], created: true }]; }
-        return [200, { ...row(n), may_change: n.author === ada, note: n.note, pictures: [], comments: st.comments.get(n.id) || [], history: [] }];
+        return [200, { ...row(n), may_change: n.author === ada, may_send: n.author === ada, sends_at_once: false, started: false, pictures_version: 'v1', note: n.note, pictures: [], comments: st.comments.get(n.id) || [], history: [] }];
     };
     return st;
 }
@@ -250,6 +252,13 @@ async function main() {
         await run(panel, 'document.querySelector("#comment").focus()'); await panel.send('Input.insertText', { text: 'I see it too' });
         await run(panel, '[...document.querySelectorAll(".wb-say-it .wb-btn")][0].click()');
         await until('the comment', () => run(panel, '[...document.querySelectorAll(".wb-talk .wb-said")].some((p) => p.textContent === "I see it too")'));
+
+        // To our agents: asked for with what is on the screen, and taken back.
+        const agents = (label) => run(panel, `[...document.querySelectorAll(".wb-btn")].find((b) => b.textContent === ${JSON.stringify(label)}).click()`), says = (t) => run(panel, `document.querySelector("main").innerText.includes(${JSON.stringify(t)})`);
+        await agents('Ask to send it to our agents'); await until('it waits for the owner', () => says('once the owner lets it go'));
+        expect(JSON.stringify(shared.went) === JSON.stringify({ revision: shared.notes.get(mineId).revision, comments: 1, pictures: 'v1' }), `what was sent: ${JSON.stringify(shared.went)}`);
+        await pic(panel, 'agents');
+        await agents('Take it back'); await until('it is back', () => says('Ask to send it to our agents'));
 
         // Somebody marked this already; and everybody's notes, where a note is only ever text.
         await tool('Pick'); await press(...await middle('.ovv-agent-overlay')); await until('one more mark', async () => await marks() === had + 1);

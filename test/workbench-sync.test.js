@@ -29,24 +29,28 @@ function codes() {
     const later = (what) => (c.hold === true || c.hold === what ? new Promise((r) => c.held.push(r)) : null);
     c.api = {
         account: async () => c.account || null,
-        me: async () => { if (c.me) throw c.me; return { subject: 'usr_ada', name: 'Ada' }; },
+        me: async () => { if (c.me) throw c.me; return { subject: 'usr_ada', name: 'Ada', owner: !!c.owner }; },
         save: async (id, note, revision, as) => { c.asked.push(['save', id, as]); await later('save'); const old = c.notes.get(id); c.notes.set(id, { note, pictures: old ? old.pictures : new Set(), revision: (old ? old.revision : 0) + 1 }); if (c.lose) { c.lose = false; throw err('offline'); } return { id, revision: c.notes.get(id).revision }; },
         addPicture: async (id, pic) => { c.asked.push(['picture', id, pic]); await later('picture'); c.notes.get(id).pictures.add(pic); },
         remove: async (id) => { c.asked.push(['remove', id]); if (!c.notes.delete(id)) throw err('refused', { status: 404 }); },
         removePicture: async (id, pic) => { c.asked.push(['removePicture', id, pic]); if (!c.notes.has(id)) throw err('refused', { status: 404 }); c.notes.get(id).pictures.delete(pic); },
         comment: async (id, text) => { c.asked.push(['comment', id, text]); await later('comment'); c.comments.set(id, [...(c.comments.get(id) || []), { author: { name: 'Ada' }, at: '2026-12-26T20:00:00.000Z', text }]); return {}; },
-        read: async (id) => ({ id, status: 'open', comments: c.comments.get(id) || [] }),
+        read: async (id) => ({ id, status: 'open', comments: c.comments.get(id) || [], ...((c.notes.get(id) || {}).revision ? { revision: c.notes.get(id).revision } : {}), ...c.more }),
+        send: async (id, read, text) => { c.asked.push(['send', id, read, text]); await later('send'); if (c.moved) throw err('changed', { revision: 9 }); return { id, status: c.goes || 'sent' }; },
+        approve: async (id, read) => { c.asked.push(['approve', id, read]); return { id, status: 'sent' }; },
+        list: async () => ({ notes: [{ ...c.more, id: 'b', marks: 0, comments: 0 }], next: null }), filters: async () => ({ sites: [], people: [] }),
+        back: async (id) => { c.asked.push(['back', id]); return { id, status: 'open' }; },
     };
     c.go = () => { while (c.held.length) c.held.shift()(); };
     return c;
 }
 /** The panel's shared side (workbench/panel/shared.js) on a stand-in for Codes and for this device's keeping. */
-function panel(c, kept, missing = new Set()) {
+function panel(c, kept, missing = new Set(), said = []) {
     const root = { OVPlatform: { createPlatform: () => ({}) }, OVConfig: {}, OVAuth: { createAuth: () => ({}) }, OVWbCloud: { create: () => c.api }, OVWbSync: require('../workbench/lib/sync'), fetch: () => { throw new Error('nothing is asked here but the stand-in'); } };
     globalThis.self = root; delete require.cache[require.resolve('../workbench/panel/shared.js')]; require('../workbench/panel/shared.js');
     const h = (tag, attrs, ...kids) => ({ tag, attrs, kids: kids.flat(Infinity) });
     const keep = { get: async (id) => kept.get(id), list: async () => [...kept.values()], put: async (n) => { kept.set(n.id, n); }, picture: async (id) => (missing.has(id) ? undefined : { id }) };
-    return root.OVWbShared.create({ ext: {}, h, icon: () => null, iconButton: () => null, plural: (n, one) => `${n} ${one}`, say: () => {}, draw: () => {}, keep, live: () => null, openOwn: async () => {} });
+    return root.OVWbShared.create({ ext: {}, h, icon: () => null, iconButton: () => null, plural: (n, one) => `${n} ${one}`, say: (t) => said.push(t), draw: () => {}, keep, live: () => null, openOwn: async () => {} });
 }
 const find = (v, ok) => { if (!v || typeof v !== 'object') return null; if (Array.isArray(v)) { for (const x of v) { const f = find(x, ok); if (f) return f; } return null; } return ok(v) ? v : find(v.kids, ok); };
 const words = (v) => (v == null || typeof v !== 'object' ? (v == null || v === false ? '' : String(v)) : Array.isArray(v) ? v.map(words).join('') : words(v.kids));
@@ -83,6 +87,40 @@ const note = (id, more) => ({ id, at: '2026-12-26T20:00:00.000Z', text: 'a', wan
     });
     await check("only the note goes out, not this device's bookkeeping", () => {
         assert.deepStrictEqual(Object.keys(outgoing({ at: 1, text: 'a', want: '', use: '', page: {}, marks: [], id: 'x', edit: 3, high: 2, copied: 'now', pictures: [] })), ['at', 'text', 'want', 'use', 'page', 'marks']);
+    });
+
+    // Sending to our agents: what goes is what the person had before them, and one press is one press.
+    const OURS = { may_send: true, may_change: true, sends_at_once: true, started: false, repository: 'OpenVibers/OpenVibe.MediaHub', pictures_version: 'v1' };
+    const press = (v, label) => { const b = find(v, (x) => x.tag === 'button' && words(x) === label); assert.ok(b, `no "${label}" in: ${words(v)}`); return b.attrs.onclick(); };
+    await check('one\'s own note goes to the agents only after its last words and pictures are out, and once', async () => {
+        const c = codes(), n = note('a', { pictures: [{ id: 'p1', name: 'x' }] }), kept = new Map([['a', n]]), said = [], shared = panel(c, kept, new Set(), said);
+        c.more = OURS; await shared.connect(); await until('it is out', () => n.revision && !unsent(n));
+        shared.under(n); await until('it was read', () => /Send to our agents/.test(words(shared.under(n))));
+        n.text = 'b'; n.edit++; c.hold = 'send';
+        press(shared.under(n), 'Send to our agents'); press(shared.under(n), 'One moment…');
+        await until('it is asked', () => c.held.length); assert.ok(!unsent(n), 'the last words went first');
+        c.hold = false; c.go(); await until('it is said', () => said.length);
+        assert.deepStrictEqual(c.asked.filter((x) => x[0] === 'send'), [['send', 'a', { revision: 2, comments: 0, pictures: 'v1' }, '']]);
+        assert.match(said[0], /^Sent\./);
+        // Words that could not go out: nothing is sent to the agents without them.
+        n.text = 'c'; n.edit++; const save = c.api.save; c.api.save = async () => { throw err('offline'); };
+        await until('free again', () => /Send to our agents/.test(words(shared.under(n)))); await press(shared.under(n), 'Send to our agents');
+        assert.strictEqual(c.asked.filter((x) => x[0] === 'send').length, 1); c.api.save = save;
+    });
+    await check('the owner lets somebody else\'s note go as they read it; changed meanwhile, it is read again', async () => {
+        const c = codes(), said = [], shared = panel(c, new Map(), new Set(), said); c.owner = true; await shared.connect();
+        c.notes.set('b', { revision: 3 }); c.more = { ...OURS, may_change: true, status: 'waiting', title: 'B', site: 'openvibe.live', url: 'https://openvibe.live/', created_at: '2026-12-26T20:00:00.000Z', author: { subject: 'usr_bob', name: 'Bob' }, note: note('b'), pictures: [] };
+        const open = async () => { shared.leave(); shared.list(); await until('the list', () => find(shared.list(), (x) => x.attrs && x.attrs.class === 'wb-open')); await find(shared.list(), (x) => x.attrs && x.attrs.class === 'wb-open').attrs.onclick(); };
+        await open(); await press(shared.other(), 'Let it go to our agents');
+        assert.deepStrictEqual(c.asked.pop(), ['approve', 'b', { revision: 3, comments: 0, pictures: 'v1' }]);
+        await press(shared.other(), 'Do not send it'); assert.deepStrictEqual(c.asked.pop(), ['back', 'b']);
+        c.more = { ...c.more, status: 'open' }; await open(); c.moved = true; await press(shared.other(), 'Send to our agents');
+        assert.match(said.pop(), /changed since you opened it/);
+        for (const [more, has, not] of [[{ status: 'working' }, 'An agent is working on it', 'Send'], [{ repository: null }, 'is not ours', 'Send'], [{ status: 'question', started: true }, 'Your answer to the agents', 'Let it go'], [{ may_send: undefined }, 'Comments', 'Our agents'],
+            [{ pull_request: 'https://github.com/OpenVibers/OpenVibe.Live/pull/1' }, 'The pull request', 'x x'], [{ pull_request: 'https://evil.example/pull/1' }, 'Our agents', 'The pull request']]) {
+            const was = c.more; c.more = { ...was, ...more }; await open(); const t = words(shared.other()); c.more = was;
+            assert.ok(t.includes(has) && !t.includes(not), `${JSON.stringify(more)}: ${t}`);
+        }
     });
 
     // Deleted here while it was on its way: it does not stay at Codes for the whole staff.

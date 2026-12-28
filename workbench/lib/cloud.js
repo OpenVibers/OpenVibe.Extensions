@@ -2,7 +2,7 @@
  * The staff's shared notes on OpenVibe.Codes: the one place in the Workbench that asks the network, and the only address
  * it asks. The person is signed in by the Companion (lib/auth.js); Codes decides who is staff, on every call.
  *
- *   OVWbCloud.create({ auth, fetch }) → { ready(), account(), me(), save(), read(), list(), filters(), same(), comment(), status(), remove(), addPicture(), picture() }
+ *   OVWbCloud.create({ auth, fetch }) → { ready(), account(), me(), save(), read(), list(), filters(), same(), comment(), status(), send(), approve(), back(), remove(), addPicture(), picture() }
  *
  * What goes wrong is an error with a plain `code`: signed_out, not_staff, changed (with `revision`), offline (try later),
  * other_account (the note was written for another account), refused.
@@ -59,6 +59,10 @@
             same: (url, selectors, except) => call('POST', '/same', { json: { url, selectors, except } }),
             comment: (id, text) => call('POST', `${at(id)}/comments`, { json: { text } }),
             status: (id, status) => call('POST', `${at(id)}/status`, { json: { status } }),
+            // `read`: the note as the person had it before them ({ revision, comments, pictures }); Codes sends nothing else.
+            send: (id, read, text) => call('POST', `${at(id)}/send`, { json: { ...read, ...(text ? { text } : {}) } }),
+            approve: (id, read) => call('POST', `${at(id)}/approve`, { json: read }),
+            back: (id) => call('POST', `${at(id)}/back`, { json: {} }),
             remove: (id) => call('DELETE', at(id)),
             addPicture: (id, pic, name, blob, as) => call('PUT', `${at(id)}/pictures/${encodeURIComponent(pic)}?name=${encodeURIComponent(name)}`, { blob, as }),
             removePicture: (id, pic) => call('DELETE', `${at(id)}/pictures/${encodeURIComponent(pic)}`),
