@@ -5,7 +5,8 @@
  *   OVWbDescribe.at(x, y, skip)      → the deepest element at a point of the window (open shadow roots included)
  *   OVWbDescribe.element(el, allow, open)  → { name, selector, text, rect, look, rules, beside, warnings }; allow: the words,
  *                                    open: the elements (private parts, messages) the writer uncovered
- *   OVWbDescribe.find(selector)      → the element a selector names, or null
+ *   OVWbDescribe.find(selector, one) → the element a selector names (with `one`: the only one), or null
+ *   OVWbDescribe.words(el, allow)    → its words as a mark keeps them (`text` of element())
  *   OVWbDescribe.page(allow)         → { url, title, width, height, ratio, theme, … }
  *   OVWbDescribe.secrets()           → [{ key, kind, el, near, rects(), words }] what pictures and texts must not show
  */
@@ -72,10 +73,12 @@
         }
         return parts.join(' > ');
     }
-    function find(selector) {
+    /** `one`: only when the last part names exactly one element. */
+    function find(selector, one) {
         let scope = document, el = null;
-        for (const s of String(selector || '').split(' >>> ')) {
-            try { el = scope.querySelector(s); } catch { return null; }
+        const parts = String(selector || '').split(' >>> ');
+        for (const [i, s] of parts.entries()) {
+            try { el = scope.querySelector(s); if (el && one && i === parts.length - 1 && scope.querySelectorAll(s).length !== 1) return null; } catch { return null; }
             if (!el) return null;
             scope = el.shadowRoot || el;
         }
@@ -287,6 +290,6 @@
         return out;
     }
 
-    const api = { at, element, find, page, secrets, nameOf, selectorOf, measureWarnings, ours: null };   // ours: the layer the marks are drawn in, no neighbour of anything
+    const api = { at, element, find, words: textOf, page, secrets, nameOf, selectorOf, measureWarnings, ours: null };   // ours: the layer the marks are drawn in, no neighbour of anything
     root.OVWbDescribe = api;
 })(globalThis);

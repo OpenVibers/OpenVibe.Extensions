@@ -155,8 +155,8 @@ function auditStaff(files) {
         if (name.endsWith('.html')) problems.push(...auditPage(text, name));
         if (!name.endsWith('.js')) continue;
         const code = text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '');
-        // One file knows an address, and it is Codes'; one file hands it the browser's fetch.
-        for (const [url] of code.matchAll(/https?:\/\/[a-z0-9.-]+/gi)) if (!(name === 'workbench/lib/cloud.js' && url === 'https://openvibe.codes') && !(name === 'workbench/lib/prompt.js' && url === 'https://github.com') && url !== 'http://www.w3.org') problems.push(`${name} names ${url}`);
+        // One file asks an address, and it is Codes'; two only link (GitHub, OpenVibe Git); one file hands it the browser's fetch.
+        for (const [url] of code.matchAll(/https?:\/\/[a-z0-9.-]+/gi)) if (!(name === 'workbench/lib/cloud.js' && url === 'https://openvibe.codes') && !(name === 'workbench/lib/prompt.js' && url === 'https://github.com') && !(name === 'workbench/lib/files.js' && url === 'https://git.openvibe.codes') && url !== 'http://www.w3.org') problems.push(`${name} names ${url}`);
         if (/\.fetch\b/.test(code) && name !== 'workbench/panel/shared.js') problems.push(`${name} asks the network`);
         for (const [re, what] of [
             [/\bfetch\s*\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon/, 'asks the network'],

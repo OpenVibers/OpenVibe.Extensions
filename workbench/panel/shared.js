@@ -8,7 +8,7 @@
     const STATUS = { open: 'Open', waiting: 'Waiting for approval', sent: 'Sent', working: 'Being worked on', question: 'Needs an answer', done: 'Done' };
 
     root.OVWbShared = {
-        create({ ext, h, icon, iconButton, plural, say, draw, keep, live, openOwn }) {
+        create({ ext, h, icon, iconButton, plural, say, draw, keep, live, openOwn, go, shown, where }) {
             const platform = root.OVPlatform.createPlatform(ext, root.OVConfig), web = root.fetch.bind(root);
             const auth = root.OVAuth.createAuth({ platform, config: root.OVConfig, fetch: web }), cloud = root.OVWbCloud.create({ auth, fetch: web });
             let state = 'asking', me = null, account = null, why = '', rows = null, next = null, filters = null, opened = null, twins = [], loading = false;
@@ -66,7 +66,8 @@
                     await keep.put({ id, ...opened.note, high: last, last, revision: opened.revision, edit: 0, sentEdit: 0, ...(account ? { by: account } : {}), pictures: opened.pictures.map((p) => ({ id: p.id, name: p.name, sent: true })) });
                 }
                 if (await keep.get(id)) { await openOwn(id); return; }
-                draw();
+                draw(); shown();
+                await go(opened);
             }
             const pictures = new Map();
             /** A picture from this device, or from Codes when it is there: one that never went out is asked of nobody. */
@@ -99,6 +100,12 @@
                 if (state === 'signed_out') return h('p', { class: 'wb-where' }, 'Only on this device. ', button('Sign in to share', signIn));
                 return h('p', { class: 'wb-where' }, state === 'asking' ? 'Kept on this device.' : why);
             }
+            /** The files the note most likely comes from, when Codes worked them out; each opens on OpenVibe Git. */
+            function files(n) {
+                const list = root.OVWbFiles.of(n);
+                return list.length ? h('section', { class: 'wb-field' }, h('h3', { class: 'wb-title' }, 'Most likely from'), h('ul', { class: 'wb-files' }, list.map((f) => h('li', {},
+                    h('a', { href: f.href, target: '_blank', rel: 'noopener noreferrer' }, h('code', {}, `${f.repo.split('/')[1]} ${f.path}${f.line ? `:${f.line}` : ''}`), f.why ? h('small', {}, f.why) : null))))) : null;
+            }
             const already = () => (twins.length ? h('p', { class: 'wb-ref' }, `${twins[0].author.name} marked this already: `, h('button', { type: 'button', class: 'wb-link', onclick: () => open(twins[0].id) }, twins[0].title), twins.length > 1 ? ` and ${plural(twins.length - 1, 'more note')}.` : '.') : null);
 
             /** Everybody's notes, newest first. */
@@ -115,12 +122,13 @@
             /** A note somebody else wrote: read, seen, talked about, not changed. */
             function other() {
                 const n = opened, said = (t) => (t && t.trim() ? h('p', { class: 'wb-said' }, t) : null);
-                return [h('div', { class: 'wb-row' }, iconButton('back', 'Back to the list', () => { opened = null; draw(); }), h('h2', { class: 'wb-title' }, n.title)),
+                return [h('div', { class: 'wb-row' }, iconButton('back', 'Back to the list', () => { opened = null; shown(); draw(); }), h('h2', { class: 'wb-title' }, n.title)),
                     h('p', { class: 'wb-hint' }, `${n.author.name} · ${n.site} · ${when(n.created_at)} `, badge(n.status)),
                     said(n.note.text), n.note.want ? h('section', { class: 'wb-field' }, h('h3', { class: 'wb-title' }, 'What it should be instead'), said(n.note.want)) : null, n.note.use ? h('section', { class: 'wb-field' }, h('h3', { class: 'wb-title' }, 'What to do with it'), said(n.note.use)) : null,
                     n.pictures.length ? h('ul', { class: 'wb-pics' }, n.pictures.map((p) => h('li', {}, image(n.id, p), h('span', {}, p.name)))) : null,
-                    n.note.marks.length ? h('ol', { class: 'wb-list' }, n.note.marks.map((m) => h('li', { class: 'wb-mark is-read' }, h('span', { class: 'wb-n' }, String(m.n)), h('span', { class: 'wb-on' }, (m.on && m.on.name) || 'the page'), said(m.words)))) : null,
-                    h('div', { class: 'wb-shots' }, button('Open its page', () => ext.tabs.create({ url: n.url })), button('Copy as a prompt', () => root.OVWbPanel.copy([{ ...n.note, id: n.id }])), n.may_change ? button(n.status === 'done' ? 'Open it again' : 'Mark as done', () => close(n.id, n.status === 'done' ? 'open' : 'done')) : null),
+                    n.note.marks.length ? h('ol', { class: 'wb-list' }, n.note.marks.map((m) => h('li', { class: 'wb-mark is-read', 'data-mark': m.id }, h('span', { class: 'wb-n' }, String(m.n)), h('span', { class: 'wb-on' }, (m.on && m.on.name) || 'the page'), said(m.words), where(m)))) : null,
+                    files(n),
+                    h('div', { class: 'wb-shots' }, button('Open its page', () => go(n)), button('Copy as a prompt', () => root.OVWbPanel.copy([{ ...n.note, id: n.id }])), n.may_change ? button(n.status === 'done' ? 'Open it again' : 'Mark as done', () => close(n.id, n.status === 'done' ? 'open' : 'done')) : null),
                     agents(n, false), talk(n)];
             }
             async function close(id, status) { try { await cloud.status(id, status); say(status === 'done' ? 'Done.' : 'Open again.'); rows = null; await refresh(id); } catch (e) { trouble(e); } }
@@ -201,10 +209,10 @@
                 if (state !== 'in' || !note.revision) return null;
                 if (!seen.has(note.id)) { seen.set(note.id, { id: note.id, comments: [], status: 'open' }); refresh(note.id).catch((e) => trouble(e, true)); }
                 const s = seen.get(note.id);
-                return h('section', { class: 'wb-field' }, agents(s, true), talk(s), h('div', { class: 'wb-shots' }, badge(s.status), button(s.status === 'done' ? 'Open it again' : 'Mark as done', () => close(note.id, s.status === 'done' ? 'open' : 'done'))));
+                return h('section', { class: 'wb-field' }, files(s), agents(s, true), talk(s), h('div', { class: 'wb-shots' }, badge(s.status), button(s.status === 'done' ? 'Open it again' : 'Mark as done', () => close(note.id, s.status === 'done' ? 'open' : 'done'))));
             }
 
-            return { connect, changed, look, line, already, list, under, other, image, get reading() { return !!opened; }, leave() { opened = null; }, async remove(note) { await sync.remove(note.id); rows = null; }, async removePicture(note, p) { await sync.removePicture(note.id, p.id); } };
+            return { connect, changed, look, line, already, list, under, other, image, open, get reading() { return !!opened; }, get opened() { return opened; }, leave() { opened = null; }, async remove(note) { await sync.remove(note.id); rows = null; }, async removePicture(note, p) { await sync.removePicture(note.id, p.id); } };
         },
     };
 })(self);

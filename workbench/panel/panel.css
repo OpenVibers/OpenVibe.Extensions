@@ -90,7 +90,7 @@ kbd { padding: 1px 6px; border: 1px solid var(--border-light); border-radius: 6p
 .wb-tick::before { content: ''; width: 18px; height: 18px; border: 2px solid var(--text-muted); border-radius: 6px; }
 .wb-tick[aria-checked="true"]::before { border-color: var(--accent-strong); background: var(--accent-strong); box-shadow: inset 0 0 0 3px var(--bg-card); }
 
-@media (pointer: coarse) { .wb-icon, .wb-btn, .wb-n { min-width: 44px; min-height: 44px; } .wb-mark { grid-template-columns: 44px minmax(0, 1fr) 44px; } }
+@media (pointer: coarse) { .wb-icon, .wb-btn, .wb-n, .wb-link { min-width: 44px; min-height: 44px; } .wb-mark { grid-template-columns: 44px minmax(0, 1fr) 44px; } }
 @media (prefers-reduced-motion: reduce) { .wb *, .wb *::before { animation: none !important; transition: none !important; } }
 
 /* Read-only layout findings use the same native controls as the note. */
@@ -119,3 +119,8 @@ kbd { padding: 1px 6px; border: 1px solid var(--border-light); border-radius: 6p
 .wb-talk li { padding: 9px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-card); }
 .wb-talk small { color: var(--text-muted); }
 .wb-say-it { display: grid; gap: 8px; justify-items: start; }
+/* Where a note most likely comes from: each file opens on OpenVibe Git. */
+.wb-files { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.wb-files a { display: grid; gap: 2px; align-content: center; min-height: 44px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-card); color: var(--text-primary); text-decoration: none; overflow-wrap: anywhere; }
+.wb-files a:hover { border-color: var(--accent-light); background: var(--bg-hover); }
+.wb-files code { font: 12.5px/1.4 ui-monospace, monospace; } .wb-files small { font-size: 12px; color: var(--text-secondary); }

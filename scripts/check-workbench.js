@@ -54,7 +54,7 @@ const TOKEN = (scope) => `${Buffer.from('{"alg":"RS256","typ":"JWT"}').toString(
 function codes() {
     const st = { down: false, asked: [], notes: new Map(), comments: new Map(), pictures: new Map() }, bob = { subject: 'usr_bob', name: 'Bob' }, ada = { subject: 'usr_ada', name: 'Ada' };
     const at = '2026-12-26T20:00:00.000Z', row = (n) => ({ id: n.id, title: n.title, site: HOST, repository: 'OpenVibers/OpenVibe.MediaHub', url: `http://${HOST}/watch?v=1`, status: n.status || 'open', revision: n.revision, author: n.author, marks: n.note.marks.length, comments: (st.comments.get(n.id) || []).length, created_at: at, updated_at: at });
-    st.notes.set('nt_bobsnote001', { id: 'nt_bobsnote001', title: "Bob's <b>note</b>", author: bob, revision: 1, note: { at, text: "Bob's <b>note</b>", want: '', use: '', page: { url: `http://${HOST}/watch?v=2` }, marks: [{ id: 'm1', n: 1, kind: 'element', words: 'Same thing', on: { name: 'div.ovv-agent-overlay', selector: '.ovv-agent-overlay' } }] } });
+    st.notes.set('nt_bobsnote001', { id: 'nt_bobsnote001', title: "Bob's <b>note</b>", author: bob, revision: 1, note: { at, text: "Bob's <b>note</b>", want: '', use: '', page: { url: `http://${HOST}/watch?v=1&token=covered` }, marks: [{ id: 'm1', n: 1, kind: 'element', words: 'Same thing', on: { name: 'div.ovv-agent-overlay', selector: '.ovv-agent-overlay' } }] } });
     st.answer = (req) => {
         const u = new URL(req.url), p = u.pathname.replace('/api/v1/workbench', ''), body = req.postData && /json/.test(req.headers['Content-Type'] || '') ? JSON.parse(req.postData) : null, m = /^\/notes\/([^/]+)(?:\/(comments|status|pictures|send|approve|back)(?:\/([^/]+))?)?$/.exec(p);
         st.asked.push(`${req.method} ${p}`);
@@ -302,6 +302,9 @@ async function main() {
         await run(panel, `[...document.querySelectorAll('.wb-open')].find((b) => b.textContent.includes('Seen elsewhere')).click()`);
         await until('the other note', () => run(panel, 'document.querySelector("#text") && document.querySelector("#text").value === "Seen elsewhere"'));
         await until('the picture to end', () => run(panel, '!document.querySelector("#say").textContent.startsWith("Taking")'), 15000);
+        // Opening it took the tab to its page (which does not answer here); back on this one, a press still marks nothing of it.
+        await until('the tab to go to its page', () => run(page, '!location.href.startsWith("http://openvibe.video/")').catch(() => false), 10000);
+        await run(page, 'history.back()').catch(() => {}); await until('this page again', () => run(page, '!!document.querySelector("#two")').catch(() => false), 10000);
         await pause(300); await press(...await middle('#two')); await pause(600);
         seen.elsewhere = await run(panel, `new Promise((r) => { const q = indexedDB.open('openvibe-workbench'); q.onsuccess = () => { const g = q.result.transaction('notes').objectStore('notes').get('nt_elsewhere'); g.onsuccess = () => r(g.result); }; })`);
         expect(await marks() === 0 && seen.elsewhere.marks.length === 0, 'a press on this page became a mark of a note about another page');
@@ -506,7 +509,7 @@ async function problemsOnly() {
         return {failures:[],seen};
     } finally {open.forEach(c=>c.close());proc.kill();server.close();await pause(250);fs.rmSync(tmp,{recursive:true,force:true});}
 }
-module.exports = { main, problemsOnly };
+module.exports = { main, problemsOnly, cdp, run, until, CHROME };
 if (require.main === module) {
     (process.argv.includes('--problems-only') ? problemsOnly() : main()).then((r) => {
         if (r.skipped) { console.log(`workbench in Chrome: skipped (${r.skipped})`); return; }
