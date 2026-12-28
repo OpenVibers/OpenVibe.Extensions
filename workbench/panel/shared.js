@@ -164,7 +164,7 @@
             async function press(n, what, mine) {
                 const draft = answers.get(n.id) || '', text = draft.trim();
                 if (going.has(n.id)) return;
-                if (what === 'send' && n.started && !text) { document.getElementById('answer').focus(); return; }
+                if (what === 'send' && (n.started || n.status === 'question') && !text) { document.getElementById('answer').focus(); return; }
                 going.add(n.id); draw();
                 try {
                     if (what === 'back') { await cloud.back(n.id); say('It stays here.'); } else {
@@ -190,7 +190,7 @@
                 else if (n.status === 'waiting') body = me && me.owner ? h('div', { class: 'wb-shots' }, act('approve', 'Let it go to our agents'), act('back', 'Do not send it')) : [say1('It goes to our agents once the owner lets it go.'), n.may_change ? h('div', { class: 'wb-shots' }, act('back', 'Take it back')) : null];
                 else if (n.status === 'sent') body = [say1('On its way: an agent takes it as soon as one is free.'), n.may_change ? h('div', { class: 'wb-shots' }, act('back', 'Take it back')) : null];
                 else if (n.status === 'working') body = say1('An agent is working on it. What it finds or changes comes back here.');
-                else if (n.may_send && n.started) body = n.status === 'question' ? words('Your answer to the agents', 'Send the answer') : words('Not right? Say what is wrong', 'Send it back');
+                else if (n.may_send && (n.started || n.status === 'question')) body = n.status === 'question' ? words('Your answer to the agents', 'Send the answer') : words('Not right? Say what is wrong', 'Send it back');
                 else if (n.may_send && n.status === 'open') body = h('div', { class: 'wb-shots' }, act('send', n.sends_at_once ? 'Send to our agents' : 'Ask to send it to our agents'));
                 const pr = /^https:\/\/github\.com\//.test(n.pull_request || '') ? h('p', {}, h('a', { href: n.pull_request, target: '_blank', rel: 'noopener noreferrer' }, 'The pull request')) : null;
                 return body || pr ? h('section', { class: 'wb-field' }, h('h3', { class: 'wb-title' }, 'Our agents'), pr, body) : null;

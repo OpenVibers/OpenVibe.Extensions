@@ -116,7 +116,7 @@ const note = (id, more) => ({ id, at: '2026-12-26T20:00:00.000Z', text: 'a', wan
         await press(shared.other(), 'Do not send it'); assert.deepStrictEqual(c.asked.pop(), ['back', 'b']);
         c.more = { ...c.more, status: 'open' }; await open(); c.moved = true; await press(shared.other(), 'Send to our agents');
         assert.match(said.pop(), /changed since you opened it/);
-        for (const [more, has, not] of [[{ status: 'working' }, 'An agent is working on it', 'Send'], [{ repository: null }, 'is not ours', 'Send'], [{ status: 'question', started: true }, 'Your answer to the agents', 'Let it go'], [{ may_send: undefined }, 'Comments', 'Our agents'],
+        for (const [more, has, not] of [[{ status: 'working' }, 'An agent is working on it', 'Send'], [{ repository: null }, 'is not ours', 'Send'], [{ status: 'question', started: true }, 'Your answer to the agents', 'Let it go'], [{ status: 'question' }, 'Send the answer', 'Send to our agents'], [{ may_send: undefined }, 'Comments', 'Our agents'],
             [{ pull_request: 'https://github.com/OpenVibers/OpenVibe.Live/pull/1' }, 'The pull request', 'x x'], [{ pull_request: 'https://evil.example/pull/1' }, 'Our agents', 'The pull request']]) {
             const was = c.more; c.more = { ...was, ...more }; await open(); const t = words(shared.other()); c.more = was;
             assert.ok(t.includes(has) && !t.includes(not), `${JSON.stringify(more)}: ${t}`);
