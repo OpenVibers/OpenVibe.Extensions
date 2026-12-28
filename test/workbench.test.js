@@ -12,6 +12,8 @@ const sites = require('../workbench/lib/sites');
 const { create, MAX_MARKS } = require('../workbench/lib/note');
 const prompt = require('../workbench/lib/prompt');
 const keep = require('../workbench/lib/keep');
+const files = require('../workbench/lib/files');
+const place = require('../workbench/page/place');
 const { stops, MOST } = require('../workbench/lib/shoot');
 const { build, sourceFiles, forTarget, addWorkbench } = require('../scripts/pack');
 const { auditStaff } = require('../scripts/audit');
@@ -157,6 +159,27 @@ const API = 'https://openvibe.coupons';
             f.set('workbench/x.js', Buffer.from(code));
             assert.ok(auditStaff(f).length, code);
         }
+        const linked = base(); linked.set('workbench/panel/x.js', Buffer.from('const u = "https://git.openvibe.codes/x";'));
+        assert.ok(auditStaff(linked).length, 'only lib/files.js may name OpenVibe Git');
+    });
+    await check('the files a note most likely comes from open on OpenVibe Git, and nothing Codes sends opens anywhere else', () => {
+        assert.deepStrictEqual(files.of({ note: {} }), [], 'no field, nothing shown');
+        assert.deepStrictEqual(files.of({ files: [{ repo: 'OpenVibers/OpenVibe.Live', path: 'public/js/app-channel.js', line: 3, why: 'class "live-tab-uptime"' }] }),
+            [{ repo: 'OpenVibers/OpenVibe.Live', path: 'public/js/app-channel.js', line: 3, why: 'class "live-tab-uptime"', href: 'https://git.openvibe.codes/OpenVibers/OpenVibe.Live/blob?path=public%2Fjs%2Fapp-channel.js#L3' }]);
+        assert.strictEqual(files.of({ found: { files: [{ repository: 'OpenVibers/openvibe-shared', file: 'src/appbar.js', line: null, why: '' }] } })[0].href, 'https://git.openvibe.codes/OpenVibers/openvibe-shared/blob?path=src%2Fappbar.js', "Codes' found.files, no line");
+        const bad = [{ repo: 'https://evil.example/x', path: 'a.js' }, { repo: '../../x/y', path: 'a.js' }, { repo: 'a/..', path: 'a.js' }, { repo: 'a/b', path: '../secret' }, { repo: 'a/b', path: '/etc/passwd' }, { repo: 'a/b', path: 'a\\b.js' }, { repo: 'a/b', path: 'x//y' }, { repo: 'a/b', path: 7 }, null];
+        assert.deepStrictEqual(files.of({ files: bad }), []);
+        assert.strictEqual(files.of({ files: Array.from({ length: 9 }, (_, i) => ({ repo: 'a/b', path: `f${i}.js`, line: 'x' })) }).length, 5);
+        assert.strictEqual(files.of({ files: [{ repo: 'a/b', path: 'p.js?x=1#L9', line: 2 }] })[0].href, 'https://git.openvibe.codes/a/b/blob?path=p.js%3Fx%3D1%23L9#L2', 'a path cannot add to the address');
+    });
+    await check("a mark goes back by its words when they are about the same, and at its kept place by the page's measure", () => {
+        assert.ok(place.similar('Share this video', 'share  this video!') && place.similar('', '') && !place.similar('Delete everything', 'Share this video'));
+        assert.ok(place.similar('Price [covered: email] 12 dollars', 'Price 12 dollars') && !place.similar('Price', 'Price 12 dollars and more words'));
+        const rect = { x: 100, y: 2000, width: 40, height: 20 };
+        assert.deepStrictEqual(place.kept({ kind: 'element', rect, geo: { g: {} } }), { x: 100, y: 2000, w: 40, h: 20 });
+        assert.deepStrictEqual(place.kept({ kind: 'pin', rect, geo: { g: { x: 5, y: 6, w: 0, h: 0 } } }), { x: 105, y: 2006, w: 0, h: 0 });
+        assert.deepStrictEqual(place.kept({ kind: 'arrow', rect, geo: { g: { pts: [[0, 0], [10, -5]] } } }), { pts: [[100, 2000], [110, 1995]] });
+        assert.strictEqual(place.kept({ kind: 'pin', geo: { g: {} } }), null, 'nothing kept, no place');
     });
     done();
 })();

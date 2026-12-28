@@ -59,6 +59,22 @@ list is at **openvibe.codes/workbench**.
 
 ![Everybody's notes, and one of them](notes.webp)
 
+## Open a note again
+
+Press a note in the list (yours or anybody's) and the tab goes to its page and the marks come back. A mark goes on the same
+element when it is still there; on the element with the same words when the page moved it; and when neither is there, the
+panel waits up to ten seconds for it (a menu, a tab or a long list that comes later) without pressing anything. If it never
+comes, the mark stands where it was and its row says *This place has changed*. On a website that is not ours, press
+**Alt+Shift+M** once more on the page so the Workbench may come in.
+
+The address the tab opens is the page's own: nothing of the note is in it, and the page cannot tell a note was opened. From
+**openvibe.codes/workbench**, open a note there with the panel open and press *Open its page with the marks*.
+
+When OpenVibe.Codes has worked out where a note's marks most likely come from, the note shows those files under *Most likely
+from*, each opening at its line on git.openvibe.codes.
+
+![A note opened again: one mark found by its words, one where its place changed, one that came late](marks-back.webp)
+
 ## Send it to our agents
 
 Under a note that is out, **Send to our agents** hands it to the agents that work on that site's repository. The owner's notes go at once; anybody else's wait until the owner lets them go (or once the owner lets that person send without asking). What goes is what was on the screen: a note changed meanwhile is read again first, and the last words and pictures go out before it is sent. Until an agent has taken it, **Take it back** returns it.

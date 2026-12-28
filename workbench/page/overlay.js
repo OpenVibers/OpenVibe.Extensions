@@ -10,7 +10,8 @@
     'use strict';
     if (root.__ovWorkbench) return;
     root.__ovWorkbench = true;
-    const ext = root.browser || root.chrome, D = root.OVWbDescribe;
+    const ext = root.browser || root.chrome, D = root.OVWbDescribe, P = root.OVWbPlace;
+    const WAIT = 10000;   // what comes later (a menu, a tab, an endless list) is waited for this long
     const INK = '#e11d48', HALO = 'rgba(255,255,255,.92)', PATCH = '#1f2937';
     const SVG = 'http://www.w3.org/2000/svg';
     const style = (el, o) => { for (const k of Object.keys(o)) el.style.setProperty(k, o[k], 'important'); return el; };
@@ -59,7 +60,7 @@
     /** Where a mark is in the window now: it hangs on its element, so it goes where that goes. */
     function where(m) {
         const r = m.el.getBoundingClientRect();
-        if (m.kind === 'element') return { x: r.left, y: r.top, w: r.width, h: r.height, at: r };
+        if (m.kind === 'element' && !m.kept) return { x: r.left, y: r.top, w: r.width, h: r.height, at: r };
         const kx = m.aw > 1 ? r.width / m.aw : 1, ky = m.ah > 1 ? r.height / m.ah : 1, p = (q) => [r.left + q[0] * kx, r.top + q[1] * ky];
         if (m.g.pts) { const pts = m.g.pts.map(p), xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]); const x = Math.min(...xs), y = Math.min(...ys); return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y, pts, at: r }; }
         const [x, y] = p([m.g.x, m.g.y]);
@@ -330,19 +331,26 @@
             hot = c.hot || null;
             return {};
         },
-        /** Marks of a note written earlier: each goes back on its element, and the answer names the ones that found none. */
-        restore: (c) => {
-            const missing = [];
-            for (const o of c.marks || []) {
-                if (marks.has(o.id)) continue;
-                const el = D.find(o.selector);
-                if (!el || !o.geo) { missing.push(o.id); continue; }
-                marks.set(o.id, { id: o.id, kind: o.kind, el, selector: o.selector, aw: o.geo.aw, ah: o.geo.ah, g: o.geo.g || {}, n: o.n, words: o.words || '', shown: true, lost: false });
+        /** Marks of a note written earlier, each where it belongs now (OVWbPlace): what is not there yet is waited for, up
+         *  to WAIT, and never pressed for. The answer says per mark how it was put back: same, words, changed (at the kept
+         *  place: that place has changed) or gone (nothing kept to show it by). */
+        restore: async (c) => {
+            const placed = {}, left = [];
+            const put = (o, el, how, g) => {
+                marks.set(o.id, { id: o.id, kind: o.kind, el, selector: g ? o.selector : D.selectorOf(el), aw: g ? 0 : o.geo.aw, ah: g ? 0 : o.geo.ah, g: g || o.geo.g || {}, kept: !!g, n: o.n, words: o.words || '', shown: true, lost: false });
+                placed[o.id] = { how, at: g ? '' : D.selectorOf(el) };
+            };
+            for (const o of c.marks || []) if (marks.has(o.id)) placed[o.id] = { how: marks.get(o.id).kept ? 'changed' : 'same' }; else if (o.geo) left.push(o); else placed[o.id] = { how: 'gone' };
+            for (const end = Date.now() + WAIT; ;) {
+                for (const o of left.slice()) { const f = P.find(o); if (f) { put(o, f.el, f.how); left.splice(left.indexOf(o), 1); } }
+                if (!left.length || dead || Date.now() >= end) break;
+                await new Promise((r) => setTimeout(r, 250));
             }
-            return { missing };
+            for (const o of left) { const g = !dead && P.kept(o); if (g) put(o, document.documentElement, 'changed', g); else placed[o.id] = { how: 'gone' }; }
+            return { placed };
         },
-        focus: (c) => { const m = marks.get(c.id); if (m && m.el.isConnected) { m.el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' }); hot = m.id; } return { there: !!m && !m.lost }; },
-        read: () => ({ page: D.page(allow.words), marks: [...marks.values()].filter((m) => m.el.isConnected).map((m) => ({ id: m.id, on: { ...D.element(m.el, allow.words, allow.els), ...(m.kind === 'box' ? { rect: undefined } : {}) } })) }),
+        focus: (c) => { const m = marks.get(c.id), smooth = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'; if (m && m.kept) { scrollTo({ top: Math.max(0, (m.g.y ?? m.g.pts[0][1]) - innerHeight / 3), behavior: smooth }); hot = m.id; } else if (m && m.el.isConnected) { m.el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: smooth }); hot = m.id; } return { there: !!m && !m.lost }; },
+        read: () => ({ page: D.page(allow.words), marks: [...marks.values()].filter((m) => m.el.isConnected && !m.kept).map((m) => ({ id: m.id, on: { ...D.element(m.el, allow.words, allow.els), ...(m.kind === 'box' ? { rect: undefined } : {}) } })) }),
         uncover: (c) => { const s = last.get(c.key); if (s) { const set = s.words ? allow.words : allow.els, v = s.words || s.el; if (c.on) set.add(v); else set.delete(v); } return { covers: secrets.map((x) => ({ key: x.key, kind: x.kind, near: x.near, covered: covered(x) })) }; },
         shot,
         motion: (c) => {
@@ -350,7 +358,7 @@
             try {
                 if (c.action === 'strip') {
                     const m = marks.get(c.mark);
-                    if (!m || m.kind !== 'element' || !m.shown || m.lost || !m.el.isConnected) throw new Error('Choose one visible marked element.');
+                    if (!m || m.kind !== 'element' || m.kept || !m.shown || m.lost || !m.el.isConnected) throw new Error('Choose one visible marked element.');
                     return movement.beginStrip(m.el, 8);
                 }
                 if (c.action === 'frame') return movement.frame(c.index);

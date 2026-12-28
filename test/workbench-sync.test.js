@@ -45,12 +45,12 @@ function codes() {
     return c;
 }
 /** The panel's shared side (workbench/panel/shared.js) on a stand-in for Codes and for this device's keeping. */
-function panel(c, kept, missing = new Set(), said = []) {
-    const root = { OVPlatform: { createPlatform: () => ({}) }, OVConfig: {}, OVAuth: { createAuth: () => ({}) }, OVWbCloud: { create: () => c.api }, OVWbSync: require('../workbench/lib/sync'), fetch: () => { throw new Error('nothing is asked here but the stand-in'); } };
+function panel(c, kept, missing = new Set(), said = [], went = []) {
+    const root = { OVWbFiles: require('../workbench/lib/files'), OVPlatform: { createPlatform: () => ({}) }, OVConfig: {}, OVAuth: { createAuth: () => ({}) }, OVWbCloud: { create: () => c.api }, OVWbSync: require('../workbench/lib/sync'), fetch: () => { throw new Error('nothing is asked here but the stand-in'); } };
     globalThis.self = root; delete require.cache[require.resolve('../workbench/panel/shared.js')]; require('../workbench/panel/shared.js');
     const h = (tag, attrs, ...kids) => ({ tag, attrs, kids: kids.flat(Infinity) });
     const keep = { get: async (id) => kept.get(id), list: async () => [...kept.values()], put: async (n) => { kept.set(n.id, n); }, picture: async (id) => (missing.has(id) ? undefined : { id }) };
-    return root.OVWbShared.create({ ext: {}, h, icon: () => null, iconButton: () => null, plural: (n, one) => `${n} ${one}`, say: (t) => said.push(t), draw: () => {}, keep, live: () => null, openOwn: async () => {} });
+    return root.OVWbShared.create({ ext: {}, h, icon: () => null, iconButton: () => null, plural: (n, one) => `${n} ${one}`, say: (t) => said.push(t), draw: () => {}, keep, live: () => null, openOwn: async () => {}, go: async (n) => { went.push(n); }, shown: () => {}, where: () => null });
 }
 const find = (v, ok) => { if (!v || typeof v !== 'object') return null; if (Array.isArray(v)) { for (const x of v) { const f = find(x, ok); if (f) return f; } return null; } return ok(v) ? v : find(v.kids, ok); };
 const words = (v) => (v == null || typeof v !== 'object' ? (v == null || v === false ? '' : String(v)) : Array.isArray(v) ? v.map(words).join('') : words(v.kids));
@@ -121,6 +121,21 @@ const note = (id, more) => ({ id, at: '2026-12-26T20:00:00.000Z', text: 'a', wan
             const was = c.more; c.more = { ...was, ...more }; await open(); const t = words(shared.other()); c.more = was;
             assert.ok(t.includes(has) && !t.includes(not), `${JSON.stringify(more)}: ${t}`);
         }
+    });
+
+    await check("somebody else's note opens its page, and shows the files it most likely comes from only when Codes sends them", async () => {
+        const c = codes(), went = [], shared = panel(c, new Map(), new Set(), [], went); await shared.connect();
+        const page = { url: 'https://openvibe.live/channel/ada' }, marks = [{ id: 'm1', n: 1, kind: 'element', words: '', on: { name: 'span.live-tab-uptime', selector: 'span.live-tab-uptime' } }];
+        c.more = { ...OURS, title: 'B', site: 'openvibe.live', url: page.url, created_at: '2026-12-26T20:00:00.000Z', author: { subject: 'usr_bob', name: 'Bob' }, note: { text: 'B', page, marks }, pictures: [] };
+        const open = async () => { shared.leave(); await until('the list', () => find(shared.list(), (x) => x.attrs && x.attrs.class === 'wb-open')); await find(shared.list(), (x) => x.attrs && x.attrs.class === 'wb-open').attrs.onclick(); };
+        await open();
+        assert.strictEqual(went.length, 1); assert.deepStrictEqual(went[0].note, { text: 'B', page, marks }, 'its page and its marks, as Codes keeps them');
+        assert.ok(!find(shared.other(), (x) => x.attrs && x.attrs.class === 'wb-files'), 'no files sent, none shown');
+        c.more = { ...c.more, found: { repository: 'OpenVibers/OpenVibe.Live', files: [{ repository: 'OpenVibers/OpenVibe.Live', file: 'public/js/app-channel.js', line: 3, why: 'class "live-tab-uptime"' }] } };
+        await open();
+        const link = find(shared.other(), (x) => x.tag === 'a' && /git\.openvibe\.codes/.test(x.attrs.href));
+        assert.strictEqual(link.attrs.href, 'https://git.openvibe.codes/OpenVibers/OpenVibe.Live/blob?path=public%2Fjs%2Fapp-channel.js#L3');
+        assert.ok(words(link).includes('OpenVibe.Live public/js/app-channel.js:3') && words(link).includes('class "live-tab-uptime"'));
     });
 
     // Deleted here while it was on its way: it does not stay at Codes for the whole staff.

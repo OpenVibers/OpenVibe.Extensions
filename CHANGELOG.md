@@ -6,6 +6,11 @@ history.
 
 ## Unreleased
 
+- **A note opened again puts its marks back.** From the panel's list (or a note on openvibe.codes/workbench), the tab goes to
+  the note's page by the page's own address and each mark goes back: on the same element, else on the element with the same
+  words, else after waiting up to ten seconds for what comes late, at its kept place with "This place has changed". Nothing is
+  pressed to find a mark, and the page learns nothing of the note. When Codes sends the files a note most likely comes from,
+  they show under the note, each opening on git.openvibe.codes.
 - **The Workbench's notes are shared by the staff.** Signed in, a note goes to OpenVibe.Codes by itself with its pictures; it is
   kept on the device first and goes out later when Codes does not answer. The panel lists everybody's notes by site, person and
   status, shows what somebody else marked, takes comments, and says when the same thing was marked already. The staff build signs

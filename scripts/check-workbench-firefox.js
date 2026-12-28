@@ -152,7 +152,7 @@ async function main() {
     return { ...whole, failures: press.failures };
 }
 
-module.exports = { main };
+module.exports = { main, marionette, FIREFOX };
 if (require.main === module) {
     main().then((r) => {
         if (r.skipped) { console.log(`workbench in Firefox: skipped (${r.skipped})`); return; }
