@@ -5,6 +5,7 @@
  * nothing else: not the marks' words, not the note (that is written in the panel, never here), no key. It obeys only
  * the panel's port and real input: a script on the page can neither open it nor press anything in it.
  * Tools live in the panel, so nothing here lies over what a person wants to mark but the marks themselves.
+ * In a live link the agent's pointers are drawn here too, in their own colour, as a letter only: their words stay in the panel.
  */
 (function (root) {
     'use strict';
@@ -12,7 +13,7 @@
     root.__ovWorkbench = true;
     const ext = root.browser || root.chrome, D = root.OVWbDescribe, P = root.OVWbPlace;
     const WAIT = 10000;   // what comes later (a menu, a tab, an endless list) is waited for this long
-    const INK = '#e11d48', HALO = 'rgba(255,255,255,.92)', PATCH = '#1f2937';
+    const INK = '#e11d48', AGENT = '#2563eb', HALO = 'rgba(255,255,255,.92)', PATCH = '#1f2937';
     const SVG = 'http://www.w3.org/2000/svg';
     const style = (el, o) => { for (const k of Object.keys(o)) el.style.setProperty(k, o[k], 'important'); return el; };
     const div = (o) => style(document.createElement('div'), { all: 'initial', ...o });
@@ -114,6 +115,16 @@
         if (p.words) { p.words.textContent = m.words || '…'; put(p.words, Math.min(innerWidth - 60, w.x + 6), w.y + 6); }
     }
 
+    // ── The agent's pointers (live link): a letter at a mark, or where it pointed in its last picture ───────────────────
+    let pointers = [], view = null;   // view: where the last picture for the agent was, so a point in it stays on the page
+    function drawPointer(p) {
+        if (!p.chip) p.chip = chip({ background: AGENT, 'min-width': '26px', height: '26px', 'line-height': '26px', 'text-align': 'center', 'box-sizing': 'border-box', padding: '0 6px', font: '700 13px/26px system-ui, sans-serif' });
+        const m = p.mark ? marks.get(p.mark) : null, w = m && m.shown && !m.lost ? where(m) : null;
+        const x = p.mark ? w && w.x + w.w : p.x - scrollX, y = p.mark ? w && w.y : p.y - scrollY;
+        p.chip.textContent = p.label;
+        if (x == null || x < -13 || y < -13 || x > innerWidth + 13 || y > innerHeight + 13) gone(p.chip); else put(p.chip, x - 13, y - 13);
+    }
+
     // ── The outline under the pointer, and what is being drawn ──────────────────────────────────────────────────────
     const over = shape('path', { fill: 'rgba(225,29,72,.10)', stroke: INK, 'stroke-width': 1.5, 'stroke-dasharray': '5 3' });
     const label = chip({ background: '#111827', 'border-radius': '6px', padding: '3px 7px', font: '600 11px/1.35 ui-monospace, monospace' });
@@ -161,6 +172,7 @@
             if (address !== location.href || size !== now) { const moved = address !== location.href; if (moved) resetMotion(); address = location.href; if (size) say({ ev: 'page', moved, page: D.page(allow.words) }); size = now; }
         }
         for (const m of marks.values()) draw(m);
+        pointers.forEach(drawPointer);
         drawTools();
         requestAnimationFrame(frame);
     }
@@ -256,11 +268,12 @@
     async function shot(c) {
         if (c.phase === 'begin') {
             // The extra strip path cannot choose an arbitrary crop: the current, user-marked moving element owns it.
-            const strict = c.strict === true;
+            const strict = c.strict === true, all = strict || c.live === true;   // for an agent everything on the list is covered, also what the writer showed
             if (strict && (!movement || !movement.stripActive || c.want !== 'box')) throw new Error('There is no marked strip to photograph.');
             const rect = strict ? movement.crop() : c.rect;
-            const h = document.documentElement, list = scan().map(s => strict ? { ...s, covered: true } : s), shown = [...marks.values()].filter((m) => m.shown && !m.lost).map(where);
-            shooting = { was: tool, x: scrollX, y: scrollY, stuck: [], strict };
+            const h = document.documentElement, list = scan().map(s => all ? { ...s, covered: true } : s), shown = [...marks.values()].filter((m) => m.shown && !m.lost).map(where);
+            if (c.live === true) view = { x: scrollX, y: scrollY, w: h.clientWidth, h: innerHeight };   // as wide as the picture
+            shooting = { was: tool, x: scrollX, y: scrollY, stuck: [], strict: all };
             style(layer, { display: 'none' });
             const page = { w: h.clientWidth, h: Math.max(h.scrollHeight, innerHeight) };
             let area = { x: 0, y: 0, w: page.w, h: innerHeight }, scrolls = false;
@@ -351,6 +364,16 @@
         },
         focus: (c) => { const m = marks.get(c.id), smooth = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'; if (m && m.kept) { scrollTo({ top: Math.max(0, (m.g.y ?? m.g.pts[0][1]) - innerHeight / 3), behavior: smooth }); hot = m.id; } else if (m && m.el.isConnected) { m.el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: smooth }); hot = m.id; } return { there: !!m && !m.lost }; },
         read: () => ({ page: D.page(allow.words), marks: [...marks.values()].filter((m) => m.el.isConnected && !m.kept).map((m) => ({ id: m.id, on: { ...D.element(m.el, allow.words, allow.els), ...(m.kind === 'box' ? { rect: undefined } : {}) } })) }),
+        /** One marked element for the agent, with nothing on the covered list shown. */
+        describe: (c) => { const m = marks.get(c.mark); if (!m || m.kept || !m.el.isConnected) throw new Error('That mark is not on the page now.'); return { on: D.element(m.el, new Set(), new WeakSet()) }; },
+        /** The agent's pointers, [{ label, mark } | { label, x, y } | { label, fx, fy }]: fx, fy are parts of its last picture. */
+        pointers: (c) => {
+            pointers.forEach((p) => p.chip && p.chip.remove());
+            const v = view || { x: scrollX, y: scrollY, w: document.documentElement.clientWidth, h: innerHeight }, part = (n) => Math.min(1, Math.max(0, Number(n) || 0));
+            pointers = (Array.isArray(c.list) ? c.list : []).slice(0, 30).map((p) => ({ label: String(p.label || '').slice(0, 3), mark: typeof p.mark === 'string' ? p.mark : null,
+                x: Number.isFinite(p.x) ? p.x : v.x + part(p.fx) * v.w, y: Number.isFinite(p.y) ? p.y : v.y + part(p.fy) * v.h }));
+            return { list: pointers.map((p) => ({ x: Math.round(p.x), y: Math.round(p.y) })) };
+        },
         uncover: (c) => { const s = last.get(c.key); if (s) { const set = s.words ? allow.words : allow.els, v = s.words || s.el; if (c.on) set.add(v); else set.delete(v); } return { covers: secrets.map((x) => ({ key: x.key, kind: x.kind, near: x.near, covered: covered(x) })) }; },
         shot,
         motion: (c) => {

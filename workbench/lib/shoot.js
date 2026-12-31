@@ -41,11 +41,11 @@
             if (!after.active || after.windowId !== tab.windowId || after.url !== tab.url) throw new Error('The tab changed while the picture was taken. Try again.');
             return createImageBitmap(bytes(url));
         }
-        async function take(tabId, want, rect, { strict = false, expected } = {}) {
+        async function take(tabId, want, rect, { strict = false, expected, live = false } = {}) {
             // Wait before scanning/painting covers on each strip frame, rather than leaving an old cover in place.
             if (strict) await waitGap();
             try {
-                const plan = await ask('shot', { phase: 'begin', want, rect, strict });
+                const plan = await ask('shot', { phase: 'begin', want, rect, strict, live });
                 const { area, view, page } = plan;
                 let canvas = null, pen = null, scale = 1, cut = false;
                 const start = (bitmap, h) => {

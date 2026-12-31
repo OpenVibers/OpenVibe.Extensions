@@ -49,6 +49,7 @@
         p.onDisconnect.addListener(() => { void ext.runtime.lastError; if (port !== p) return; port = null; tool = null; motion.forget(); lost(); });
         const r = await ask('hello');
         page = r.page; covers = r.covers; trouble = null;
+        live.seen();
     }
     /** The tab went to another page. The extension may still be let in (same site); otherwise the person presses the
      *  shortcut on it, which lets it in (the background tells this panel `again` then, instead of closing it). */
@@ -76,7 +77,7 @@
         } else if (m.ev === 'tool') { tool = m.tool; draw(); }
         else if (m.ev === 'gone') { draft.change(m.id, { gone: m.gone }); changed(); draw(); }
         else if (m.ev === 'shotbox') { tool = null; picture('box', m.rect); }
-        else if (m.ev === 'page') { if (m.moved) motion.reset(true); page = m.page; if (m.moved && draft.empty()) draft.note.page = page; head(); draw(); }
+        else if (m.ev === 'page') { if (m.moved) motion.reset(true); page = m.page; if (m.moved && draft.empty()) draft.note.page = page; head(); draw(); live.seen(); }
     }
     /** The marks the page shows: those of the note somebody else wrote while it is read here, else the note's own. */
     const shown = () => { const o = view === 'list' && shared.opened; return o && same(o.note.page || { url: o.url }, page) ? o.note.marks : draft.note.marks; };
@@ -85,7 +86,7 @@
 
     // ── The note ────────────────────────────────────────────────────────────────────────────────────────────────────
     let saving = 0;
-    function changed() { sync(); if (shared && !draft.empty()) shared.changed(draft.note); clearTimeout(saving); saving = setTimeout(save, 400); }
+    function changed() { sync(); live.seen(); if (shared && !draft.empty()) shared.changed(draft.note); clearTimeout(saving); saving = setTimeout(save, 400); }
     async function save() { clearTimeout(saving); if (draft && !draft.empty()) await keep.put(draft.note).catch(() => say('This note could not be kept on this device.')); }
     const same = (a, b) => a && b && a.url === b.url;
 
@@ -228,6 +229,7 @@
                 h('ul', { class: 'wb-covers' }, covers.slice(0, 60).map((c) => h('li', {}, h('span', {}, `${c.kind[0].toUpperCase()}${c.kind.slice(1)} `, h('small', {}, `in ${c.near}`)), h('button', { type: 'button', class: 'wb-btn', 'aria-pressed': String(!c.covered), onclick: async () => { covers = (await ask('uncover', { key: c.key, on: c.covered })).covers; await reread(); draw(); } }, icon(c.covered ? 'eye' : 'eye-off', 16), c.covered ? 'Show it' : 'Cover it')))));
             out.push(box);
         }
+        out.push(live.view(n, shared.signedIn));
         out.push(shared.under(n));
         return out;
     }
@@ -268,7 +270,7 @@
     /** The whole panel again; the field a person is in keeps its words, its place and the focus. */
     function draw() {
         const at = document.activeElement, li = at && at.closest && at.closest('[data-mark]'), key = at && (at.id ? `#${at.id}` : li ? `[data-mark="${CSS.escape(li.dataset.mark)}"] textarea` : ''), from = at && at.selectionStart, to = at && at.selectionEnd, y = document.scrollingElement.scrollTop;
-        $('main').replaceChildren(...(view === 'list' ? listView() : draft ? noteView() : [h('p', { class: 'wb-hint' }, 'Opening the page…')]).filter(Boolean));
+        $('main').replaceChildren(...[live.bar(), ...(view === 'list' ? listView() : draft ? noteView() : [h('p', { class: 'wb-hint' }, 'Opening the page…')])].filter(Boolean));
         foot();
         const again = key && at.tagName === 'TEXTAREA' && document.querySelector(key);
         if (again) { again.focus({ preventScroll: true }); try { again.setSelectionRange(from, to); } catch { /* not a text field */ } }
@@ -277,12 +279,21 @@
 
     const shared = self.OVWbShared.create({ ext, h, icon, iconButton, plural, say, draw: () => draw(), keep, live: () => draft && draft.note, openOwn: openNote, go: (n) => go({ page: n.note.page || { url: n.url }, marks: n.note.marks }), shown: () => sync(), where });
     self.OVWbPanel = { copy };
+    // An agent on this one tab, only while the person keeps it on: closing the tab or this panel ends it.
+    const live = self.OVWbLive.create({ ext, h, cloud: shared.cloud, tabId, ask, shoot, say, draw: () => draw(), page: () => page, here: () => !!port, marks: (id) => (draft && draft.note.id === id && onThisPage() ? draft.note.marks : []) });
+    ext.tabs.onRemoved.addListener((id) => { if (id === tabId) live.end('the tab was closed'); });
+    // Firefox keeps the page a tab left, and the port to it, open: a page that came instead is joined anew.
+    ext.tabs.onUpdated.addListener((id, info) => {
+        if (id !== tabId) return;
+        live.moved(info);
+        if (info.status === 'complete' && port && !going) setTimeout(async () => { const t = await ext.tabs.get(tabId).catch(() => null); if (port && !going && t && t.url && page && self.OVWbScrub.url(t.url) !== page.url) { const old = port; port = null; try { old.disconnect(); } catch { /* gone already */ } lost(); } }, 800);
+    });
 
     // ── Open and close ──────────────────────────────────────────────────────────────────────────────────────────────
     $('all').append(icon('list', 18)); $('own').append(icon('window', 18)); $('own').hidden = own;
     $('all').addEventListener('click', async () => { await save(); motion.reset(true); listed = await keep.list(); view = view === 'list' ? 'note' : 'list'; picked.clear(); draw(); sync(); });
     $('own').addEventListener('click', async () => { await save(); await ext.windows.create({ type: 'popup', url: ext.runtime.getURL(`workbench/panel/panel.html?tab=${tabId}&own=1`), width: 430, height: 820 }); window.close(); });
-    addEventListener('pagehide', () => { motion.reset(true); save(); });
+    addEventListener('pagehide', () => { live.end('the panel was closed', true); motion.reset(true); save(); });
     addEventListener('keydown', (e) => { if (e.key === 'Escape' && !(e.target.tagName === 'TEXTAREA')) { if (tool) use(tool); if (motion.active || busy === 'strip') { motion.reset(); draw(); } } });
     // The shortcut pressed again closes it; the background holds this port to know the panel is open.
     let life = null;
