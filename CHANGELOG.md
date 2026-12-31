@@ -6,6 +6,13 @@ history.
 
 ## Unreleased
 
+- **An agent can join one tab, when the owner says so.** Under a note that is out, *Let an agent join this tab* starts a live
+  link at OpenVibe.Codes for that tab only (off each time; Codes decides who may, the owner only for now). A bar in the panel and
+  a dot with the minutes left on the button show it. The agent gets the note's marks, a picture of the visible part with the
+  whole covered list covered (the first one of a site only after *Send this*) and one mark's cleaned description; its pointers
+  are blue letters on the page and its words and questions plain text in the panel. Another site pauses it; a second press,
+  closing the tab or the panel ends it. In Firefox, a page that replaced the one the panel knew is joined anew.
+
 - **A note opened again puts its marks back.** From the panel's list (or a note on openvibe.codes/workbench), the tab goes to
   the note's page by the page's own address and each mark goes back: on the same element, else on the element with the same
   words, else after waiting up to ten seconds for what comes late, at its kept place with "This place has changed". Nothing is

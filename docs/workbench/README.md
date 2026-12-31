@@ -81,6 +81,28 @@ Under a note that is out, **Send to our agents** hands it to the agents that wor
 
 The agents' questions and answers come back as comments, with the pull request. Answer them, or say what is not right, in the same place. A website that is not ours is a reference: it is never sent.
 
+## Let an agent join this tab
+
+While an agent works on one of your notes, it can look at the tab you have open with you. Under a note that is out, press
+**Let an agent join this tab**. It is off each time the panel opens, it covers this one tab, and only the owner can turn it on for
+now (OpenVibe.Codes checks that, and the staff role, on every call).
+
+While it runs, a blue bar at the top of the panel and a blue dot with the minutes left on the extension's button say so. The
+agent sees the note's marks and can:
+
+- **ask for a picture** of the part of the page you see. Everything on the covered list is covered, also what you showed in a
+  note. The first picture waits for you to press **Send this**; after that each one goes and is listed with its time.
+- **ask about one mark**: it gets the same cleaned description a note keeps, with nothing covered shown.
+- **point**: a blue letter (A, B, C) on the page, at a mark or a spot of its picture. What it says about it is in the panel only.
+- **ask a question**: it stands in the panel with a box for your answer, or **Do not answer**.
+
+If the tab goes to another site the link pauses and asks again; nothing of the other site goes until you press **Let it see this
+site**, and its first picture waits for **Send this** again. A second press, closing the tab or closing the panel ends it; Codes
+ends it after 30 minutes, when the browser has gone quiet for 20 seconds, or when you lose the staff role. The note's history
+says who joined, what was seen and asked, and where it pointed.
+
+![The agent's link: the bar, its pointers, the pictures it got](live.webp)
+
 ## Install
 
 - **Chrome, Edge, Brave:** unzip `openvibe-companion-staff-…-chrome.zip`, open `chrome://extensions`, switch on *Developer

@@ -212,7 +212,7 @@
                 return h('section', { class: 'wb-field' }, files(s), agents(s, true), talk(s), h('div', { class: 'wb-shots' }, badge(s.status), button(s.status === 'done' ? 'Open it again' : 'Mark as done', () => close(note.id, s.status === 'done' ? 'open' : 'done'))));
             }
 
-            return { connect, changed, look, line, already, list, under, other, image, open, get reading() { return !!opened; }, get opened() { return opened; }, leave() { opened = null; }, async remove(note) { await sync.remove(note.id); rows = null; }, async removePicture(note, p) { await sync.removePicture(note.id, p.id); } };
+            return { cloud, connect, changed, look, line, already, list, under, other, image, open, get signedIn() { return state === 'in'; }, get reading() { return !!opened; }, get opened() { return opened; }, leave() { opened = null; }, async remove(note) { await sync.remove(note.id); rows = null; }, async removePicture(note, p) { await sync.removePicture(note.id, p.id); } };
         },
     };
 })(self);
