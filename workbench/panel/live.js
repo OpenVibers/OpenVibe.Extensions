@@ -42,7 +42,7 @@
             starting = true; draw();
             try {
                 const r = await cloud.link(note.id, String(tabId)), p = page();
-                s = { id: r.id, note: note.id, until: Date.parse(r.expires_at), host: hostOf(p && p.url), after: 0, paused: false, away: '', sure: false, joined: !!r.joined, open: new Map(), pointers: [], pics: [], said: [] };
+                s = { id: r.id, note: note.id, until: Date.parse(r.expires_at), host: hostOf(p && p.url), round: 0, after: 0, paused: false, away: '', sure: false, joined: !!r.joined, open: new Map(), pointers: [], pics: [], said: [] };
                 s.beat = setInterval(beat, Math.min(8000, (r.beat_ms || 20000) / 2.5));
                 s.tick = setInterval(() => { badge(); const e = document.querySelector('[data-live-left]'); if (e) e.textContent = left(); }, 15000);
                 listen(s); beat(); badge();
@@ -94,14 +94,15 @@
         }
 
         async function take(a) {
-            const was = s;
+            const was = s, round = s.round;   // a pause between here and the picture makes it one of the site before
             a.busy = true; a.trouble = ''; draw();
             try {
                 for (let i = 0; s === was && !await current(); i++) { if (i > 5) throw new Error('The page is still loading.'); await new Promise((ok) => setTimeout(ok, 500)); }
                 const p = await shoot.take(tabId, 'view', null, { live: true });
-                if (s !== was || s.paused || !await onSite()) throw new Error('The tab moved on while the picture was taken.');
+                if (a.done) { a.busy = false; return; }   // answered meanwhile ("Do not send"): it does not go after all
+                if (s !== was || s.paused || s.round !== round || !await onSite()) throw new Error('The tab moved on while the picture was taken.');
                 if (p.blob.size > MOST) throw new Error('The picture is too big to send.');
-                a.blob = p.blob; a.url = URL.createObjectURL(p.blob);
+                a.blob = p.blob; a.url = URL.createObjectURL(p.blob); a.round = round;
                 if (s.sure) await send(a);
             } catch (e) { a.trouble = e.message || 'The picture could not be taken.'; }
             a.busy = false; draw();
@@ -109,10 +110,14 @@
         /** The picture goes; the first of a site only after "Send this". */
         async function send(a) {
             const was = s;
-            if (!await onSite()) { a.trouble = 'The tab is on another site now.'; draw(); return; }
+            if (!s || a.done) return;
+            if (!await onSite() || s !== was || s.paused || a.round !== s.round) { a.trouble = 'The tab is on another site now.'; draw(); return; }
+            if (a.done) return;
+            a.done = true;   // one press, one picture: a second press or a late "Do not send" finds it answered
             try { await cloud.showPicture(s.id, a.id, a.blob); } catch (e) { if (s === was) { s.open.delete(a.id); say(e.message); draw(); } return; }
             if (s !== was) return;
-            s.sure = true; s.open.delete(a.id); s.pics.unshift({ url: a.url, at: Date.now() });
+            if (s.round === a.round) s.sure = true;   // a press for this site, not for one let in while it went
+            s.open.delete(a.id); s.pics.unshift({ url: a.url, at: Date.now() });
             s.pics.splice(12).forEach((x) => URL.revokeObjectURL(x.url));
             draw();
         }
@@ -126,6 +131,8 @@
         }
         async function reply(a, body, said) {
             const was = s;
+            if (!s || a.done) return;   // answered already: the second press, or the mark read after "Do not show it"
+            a.done = true;
             try { await cloud.reply(s.id, a.id, body); } catch (e) { if (s === was) { s.open.delete(a.id); say(e.message); draw(); } return; }
             if (s !== was) return;
             s.open.delete(a.id); if (a.url) URL.revokeObjectURL(a.url); if (said) log(said);
@@ -145,7 +152,13 @@
             draw();
         }
         function end(why, keepalive) { if (!s) return; cloud.unlink(s.id, keepalive).catch(() => {}); finish(why); }
-        function pause(away) { if (!s || s.paused) return; Object.assign(s, { paused: true, away: away || 'another site' }); ask('pointers', { list: [] }).catch(() => {}); draw(); }
+        function pause(away) {
+            if (!s || s.paused) return;
+            Object.assign(s, { paused: true, away: away || 'another site', round: s.round + 1 });
+            // A picture of the site before that waited for "Send this" is not offered for the next one: a new one is taken there.
+            s.open.forEach((a) => { if (a.blob && !a.done) { URL.revokeObjectURL(a.url); a.blob = a.url = null; a.trouble = ''; } });
+            ask('pointers', { list: [] }).catch(() => {}); draw();
+        }
         /** The tab begins to load a page: one of another site (or one the extension may not read) pauses the link. */
         async function moved(info) {
             if (!s || s.paused || info.status !== 'loading') return;
