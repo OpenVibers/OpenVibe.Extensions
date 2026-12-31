@@ -90,7 +90,13 @@
         } else {
             actions = el('p', { className: 'note muted' }, 'To report whether it worked, ', el('a', { href: 'options.html', target: '_blank', text: 'connect the extension' }), '.');
         }
-        return el('article', { className: 'coupon' },
+        // Same public item as OpenVibe.Coupons' card (server/render/views.js).
+        // A display marker only: do not change what the extension sends or reads.
+        const attrs = { className: 'coupon' };
+        if (c.active === true && /^[A-Za-z0-9_-]{1,120}$/.test(String(c.id || ''))) {
+            attrs['data-ov-view'] = 'coupons:coupon:' + c.id;
+        }
+        return el('article', attrs,
             el('h3', { text: c.title }),
             el('div', { className: 'row' }, el('span', { className: 'code', text: c.code }), copyBtn, el('span', { className: 'status ' + c.status, text: fmt.status(c.status) })),
             el('p', { className: 'muted', text: fmt.confidence(c) }),
