@@ -32,7 +32,7 @@
       "credential": "optional cpx_ install token (coupons.lookup, coupons.report); the Dock one-click OAuth public client (scopes dock, activity, chat.read; access in storage.session, rotating refresh in storage.local); the 0.7.0 pasted OpenVibe token is still accepted as a fallback until a later release",
       "publishedToStores": false,
       "loadedInChrome": "yes: headless Chrome 156 loads the 0.9.2 build via CDP Extensions.loadUnpacked; the side panel's Agents tab draws the Dock's agent view against a stubbed Network/Chat/Codes (the Live stream frame, the task line and meta, and Pause/Resume, Curtain now, Mute/Unmute and End) with its styles applied and no CSP refusal (scripts/check-panel.js); lib/autoapply.js passes three fixture checkout pages in headless Chrome; the one-click Dock sign-in is covered by test/auth.test.js",
-      "loadedInFirefox": "not yet loaded in a browser; Mozilla's web-ext lint (8.10.0, what AMO runs on upload) passes with 0 errors, 0 warnings and 0 notices, and runs in CI with warnings as errors",
+      "loadedInFirefox": "yes: Firefox 162.0.2 loaded and removed the packed openvibe-companion-0.9.2-firefox.zip (SHA-256 f9f7abc6131fee20667b02a413278a0f800ee9c24e2e8eca1706dad8929afbdf) on 2027-01-01 via GeckoDriver 0.36.0 temporary add-on install; returned companion@openvibe.network, matching the manifest. Fresh disposable profile, blocked proxy, blank tab only, no live sites or accounts; functional browser testing and store review remain unverified.",
       "handoffs": [
         "https://openvibe.rent/board (keep a listing)",
         "https://openvibe.rent/fair (check the rent)",
@@ -48,7 +48,7 @@
       ],
       "pending": [
         "owner: create the Chrome Web Store and AMO developer listings and upload the store zips with store/'s answers and screenshots; the Chrome id is fixed by browser/manifest.json key",
-        "Firefox: the extension loaded and run in a real Firefox (web-ext lint passes; nothing has run it yet)",
+        "Firefox: functional browser testing remains (the exact packed add-on loaded and was removed in a disposable Firefox; no extension feature or account was exercised)",
         "use: on 2026-10-22 OpenVibe.Coupons had issued no install token and received no code report; it held 169 codes for 16 of its 37 merchants, all from the DealNews feed through OpenVibe.Sources",
         "Codes/Live credential: the Dock's agent view now asks OpenVibe.Codes with the one-click OAuth token, but Codes' session check refuses the <network>/dock issuer, and Live's embed frame-ancestors allows first-party sites but not an extension origin; the view is bundled and verified against a stub, and needs one of those two to accept the extension before it shows in production"
       ]
@@ -56,7 +56,7 @@
   },
   "pending": [
     "owner: create the Chrome Web Store and AMO developer listings and upload the store zips with store/'s answers and screenshots; the Chrome id is fixed by browser/manifest.json key",
-    "Firefox: the extension loaded and run in a real Firefox (web-ext lint passes; nothing has run it yet)",
+    "Firefox: functional browser testing remains (the exact packed add-on loaded and was removed in a disposable Firefox; no extension feature or account was exercised)",
     "use: on 2026-10-22 OpenVibe.Coupons had issued no install token and received no code report; it held 169 codes for 16 of its 37 merchants, all from the DealNews feed through OpenVibe.Sources",
     "Codes/Live credential: the Dock's agent view now asks OpenVibe.Codes with the one-click OAuth token, but Codes' session check refuses the <network>/dock issuer, and Live's embed frame-ancestors allows first-party sites but not an extension origin; the view is bundled and verified against a stub, and needs one of those two to accept the extension before it shows in production"
   ],
